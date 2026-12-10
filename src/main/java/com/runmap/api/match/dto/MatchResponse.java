@@ -22,7 +22,13 @@ public record MatchResponse(
             example = "[1180579831973998526, 8844221093002117]")
         List<Long> segmentIds,
     @Schema(description = "도로에 맞춘 보정 경로선. 각 점은 [경도(lng), 위도(lat)].") List<double[]> matchedPath,
-    @Schema(description = "매칭된 총 거리(m)", example = "1840") int matchedDistanceM,
+    @Schema(description = "도로에 맞춘 총 거리(m). 정복 구간 산정 기준", example = "1840") int matchedDistanceM,
+    @Schema(
+            description =
+                "입력 GPS 점을 그대로 이은 실제 이동 거리(m). 거리 표시용."
+                    + " 운동장·트랙처럼 도로에 없는 코스에서는 맵매칭 거리가 왜곡되므로 거리는 이 값을 쓴다.",
+            example = "1950")
+        int gpsDistanceM,
     @Schema(description = "인정 구간이 지나간 시군구 코드(5자리) 목록", example = "[\"11440\"]")
         List<String> sigunguCodes,
     @Schema(

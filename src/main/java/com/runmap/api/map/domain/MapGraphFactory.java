@@ -29,7 +29,9 @@ public final class MapGraphFactory {
           + " average_slope, road_class, road_environment, mtb_rating, country, "
           + AreaEncodedValues.NEAR_PARK
           + ", "
-          + AreaEncodedValues.NEAR_RIVER;
+          + AreaEncodedValues.NEAR_RIVER
+          + ", "
+          + AreaEncodedValues.NEAR_SIGNAL;
 
   private MapGraphFactory() {}
 

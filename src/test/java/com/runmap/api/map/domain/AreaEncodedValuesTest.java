@@ -6,6 +6,7 @@ import com.graphhopper.GraphHopper;
 import com.graphhopper.routing.ev.BooleanEncodedValue;
 import com.graphhopper.routing.util.AllEdgesIterator;
 import com.runmap.api.map.config.MapProperties;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -26,8 +27,11 @@ class AreaEncodedValuesTest {
   }
 
   private static long nearParkCount(GraphHopper gh) {
-    BooleanEncodedValue ev =
-        gh.getEncodingManager().getBooleanEncodedValue(AreaEncodedValues.NEAR_PARK);
+    return count(gh, AreaEncodedValues.NEAR_PARK);
+  }
+
+  private static long count(GraphHopper gh, String evName) {
+    BooleanEncodedValue ev = gh.getEncodingManager().getBooleanEncodedValue(evName);
     AllEdgesIterator edge = gh.getBaseGraph().getAllEdges();
     long count = 0;
     while (edge.next()) {
@@ -36,6 +40,18 @@ class AreaEncodedValuesTest {
       }
     }
     return count;
+  }
+
+  /** 서교동 도로 위(126.9236, 37.5552) 신호 버퍼 하나만 담은 areas 디렉터리를 만든다. */
+  private static Path signalAreasDir(Path dir) throws java.io.IOException {
+    String geojson =
+        "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\","
+            + "\"properties\":{\"kind\":\"signal\",\"name\":null},"
+            + "\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[["
+            + "[126.9233,37.5549],[126.9239,37.5549],[126.9239,37.5555],[126.9233,37.5555],"
+            + "[126.9233,37.5549]]]}}]}";
+    Files.writeString(dir.resolve("signals.geojson"), geojson);
+    return dir;
   }
 
   @Test
@@ -47,6 +63,23 @@ class AreaEncodedValuesTest {
       AreaEncodedValues.bake(gh, "src/test/resources/fixtures/areas");
 
       assertThat(nearParkCount(gh)).as("bake 후 공원 근처 edge가 생겨야 한다").isGreaterThan(0);
+    } finally {
+      gh.close();
+    }
+  }
+
+  @Test
+  void bakeSetsNearSignalFromGeoJson(@TempDir Path graphDir, @TempDir Path areasDir)
+      throws java.io.IOException {
+    GraphHopper gh = MapGraphFactory.create(props(graphDir)).importOrLoad();
+    try {
+      assertThat(count(gh, AreaEncodedValues.NEAR_SIGNAL)).as("import 직후엔 비어 있어야 한다").isZero();
+
+      AreaEncodedValues.bake(gh, signalAreasDir(areasDir).toString());
+
+      assertThat(count(gh, AreaEncodedValues.NEAR_SIGNAL))
+          .as("bake 후 신호 근처 edge가 생겨야 한다")
+          .isGreaterThan(0);
     } finally {
       gh.close();
     }
