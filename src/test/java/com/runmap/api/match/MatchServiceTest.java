@@ -63,6 +63,36 @@ class MatchServiceTest {
   }
 
   @Test
+  void returnsRawGpsDistanceSummedFromInputPoints() {
+    // 거리는 맵매칭이 아니라 입력 GPS 점을 그대로 이은 길이로 준다. 트랙처럼 도로에 없는 코스에서도
+    // 맵매칭 거리는 왜곡되지만(짧거나 길게) raw GPS 거리는 실제 이동량을 반영한다.
+    List<double[]> track = onRoadTrack();
+
+    MatchResponse res = matchService.match("2026-10-27", track);
+
+    assertThat(res.gpsDistanceM()).isEqualTo((int) Math.round(rawDistanceM(track)));
+  }
+
+  /** 입력 점([lng, lat])을 연속으로 이은 haversine 거리 합(m). */
+  private static double rawDistanceM(List<double[]> points) {
+    double total = 0;
+    for (int i = 1; i < points.size(); i++) {
+      double[] a = points.get(i - 1);
+      double[] b = points.get(i);
+      double dLat = Math.toRadians(b[1] - a[1]);
+      double dLng = Math.toRadians(b[0] - a[0]);
+      double s =
+          Math.sin(dLat / 2) * Math.sin(dLat / 2)
+              + Math.cos(Math.toRadians(a[1]))
+                  * Math.cos(Math.toRadians(b[1]))
+                  * Math.sin(dLng / 2)
+                  * Math.sin(dLng / 2);
+      total += 6_371_000 * 2 * Math.asin(Math.sqrt(s));
+    }
+    return total;
+  }
+
+  @Test
   void allPointsOutOfServiceAreaThrows() {
     // 서교동 fixture에서 한참 먼 좌표 (동중국해 부근)
     List<double[]> offMap =

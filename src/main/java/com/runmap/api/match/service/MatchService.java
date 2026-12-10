@@ -107,8 +107,31 @@ public class MatchService {
         List.copyOf(segments),
         List.copyOf(matchedPath),
         (int) Math.round(matchedLengthM),
+        (int) Math.round(rawGpsDistanceM(points)),
         List.copyOf(sigungu),
         Map.copyOf(dongBySegment));
+  }
+
+  /**
+   * 입력 GPS 점을 그대로 이은 실제 이동 거리(m). 맵매칭은 운동장·트랙처럼 도로에 없는 코스에서 거리를 왜곡하므로(짧거나 길게), 거리 표시는 이 값을 쓴다. 정복
+   * 구간 산정은 맵매칭(matchedDistanceM)이 맡는다.
+   */
+  private static double rawGpsDistanceM(List<double[]> points) {
+    double total = 0;
+    for (int i = 1; i < points.size(); i++) {
+      double[] a = points.get(i - 1);
+      double[] b = points.get(i);
+      double dLat = Math.toRadians(b[1] - a[1]);
+      double dLng = Math.toRadians(b[0] - a[0]);
+      double s =
+          Math.sin(dLat / 2) * Math.sin(dLat / 2)
+              + Math.cos(Math.toRadians(a[1]))
+                  * Math.cos(Math.toRadians(b[1]))
+                  * Math.sin(dLng / 2)
+                  * Math.sin(dLng / 2);
+      total += 6_371_000 * 2 * Math.asin(Math.sqrt(s));
+    }
+    return total;
   }
 
   /** 엔진 호출을 분리 — 테스트에서 실패를 주입할 수 있게 한다. */
