@@ -49,7 +49,6 @@ services:
       timeout: 3s
       retries: 30
       start_period: 30s
-    depends_on: { postgres: { condition: service_healthy } }
     logging: *logging
 
   postgres:
