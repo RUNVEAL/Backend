@@ -14,7 +14,7 @@
 - 설치·전환·되돌리기: `deploy/gate/setup.sh create | role | install | cutover | rollback | check` (cutover 는 1~2분 끊김)
 - 전환 후 `target.env` 에 `API_IP`(api 사설 IP)가 생기고, 배포 스크립트는 문지기를 거쳐 api 에 SSH 한다 (`deploy/ssh.sh`)
 - api 의 `caddy` 는 compose profile `edge` 로 남겨 두었다 (전환 전·rollback 용)
-- 검증: `cd deploy/gate && python3 -m unittest test_power` · `bash deploy/gate/test_hold.sh` (로컬 docker)
+- 검증: `cd deploy/gate && python3 -m unittest test_power` · `bash deploy/gate/test_hold.sh` (로컬 docker) · `bash deploy/test_ssh.sh`
 jar 와 지도는 이미지에 굽지 않는다. VM `/srv/runveal` 에서 링크(`app.jar`, `maps/current`)만 바꿔 끼운다.
 
 ```

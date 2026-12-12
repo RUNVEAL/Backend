@@ -22,3 +22,16 @@ gate_meta_snapshot() {
   gate_ssh "curl -fsS --retry 5 --retry-connrefused http://$API_IP:8080/api/v1/meta -o /tmp/meta.json &&
     sudo cp /tmp/meta.json /srv/meta/.meta.json && sudo mv /srv/meta/.meta.json /srv/meta/meta.json && rm /tmp/meta.json"
 }
+
+# 전환 후: 문지기 power 데몬에 활동을 남기고(배포 도중 쉬는 중으로 보고 끄지 않게, 꺼져 있으면 켠다),
+# api 에 SSH 가 될 때까지 기다린다 (방금 켜진 VM 은 sshd 가 늦게 뜬다). 전환 전엔 아무것도 안 한다.
+wake_api() {
+  [ -n "${API_IP:-}" ] || return 0
+  for _ in $(seq 60); do
+    gate_ssh "curl -s -o /dev/null --max-time 3 http://127.0.0.1:9180/touch" || true
+    ssh -i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=5 -o ProxyCommand="$(_jump)" "$API_TARGET" true 2>/dev/null && return 0
+    sleep 5
+  done
+  echo "api 에 SSH 안 됨 (5분)"
+  return 1
+}

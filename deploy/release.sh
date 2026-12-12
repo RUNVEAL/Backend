@@ -9,6 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source deploy/target.env
 source deploy/ssh.sh
+wake_api
 R=/srv/runveal
 ssh_() { api_ssh "$@"; }
 scp_() { api_scp "$@"; }
@@ -38,7 +39,7 @@ switch() {
     [ -f releases/app-$1.jar ] || { echo 'jar 없음: $1'; exit 1; }
     [ -e maps/current ] || { echo 'maps/current 없음 — push-map.sh --activate 먼저'; exit 1; }
     sudo ln -sfn releases/app-$1.jar app.jar
-    sudo COMPOSE_PROFILES=$EDGE_PROFILE docker compose up -d --force-recreate api &&
+    sudo COMPOSE_PROFILES=$EDGE_PROFILE docker compose up -d --force-recreate api ${EDGE_PROFILE:+caddy} &&
       sudo COMPOSE_PROFILES=$EDGE_PROFILE docker compose up -d --remove-orphans"
 }
 verify() {

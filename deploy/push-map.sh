@@ -7,6 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source deploy/target.env
 source deploy/ssh.sh
+wake_api
 R=/srv/runveal
 ssh_() { api_ssh "$@"; }
 

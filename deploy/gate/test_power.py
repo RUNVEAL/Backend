@@ -93,5 +93,26 @@ class PowerTest(unittest.TestCase):
             self.assertNotIn(secret, joined)
 
 
+    def test_stopped_vm_is_deallocated_when_idle(self):
+        # OS 안에서 shutdown 만 된 VM(stopped)은 계속 과금된다 → 쉬는 중이면 deallocate
+        self.assertEqual(decide(kst("03:31"), kst("03:00"), "stopped", None, CFG), "stop")
+
+    def test_touch_does_not_wait_for_slow_azure(self):
+        import threading, time
+        class Slow(FakeAzure):
+            def power_state(self):
+                time.sleep(0.5)
+                return self.state
+        now = [kst("03:00")]
+        d = Daemon(clock=lambda: now[0], azure=Slow("deallocated"), cfg=CFG)
+        t = threading.Thread(target=d.touch); t.start()
+        time.sleep(0.05)                      # 첫 touch 가 Azure 를 기다리는 중
+        now[0] = kst("03:00:10")
+        began = time.monotonic(); d.touch(); took = time.monotonic() - began
+        t.join()
+        self.assertLess(took, 0.1)            # 두 번째 요청은 기다리지 않는다 (스레드가 쌓이지 않게)
+        self.assertEqual(d.last_activity, kst("03:00:10"))  # 활동은 기록된다
+
+
 if __name__ == "__main__":
     unittest.main()

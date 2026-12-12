@@ -57,6 +57,10 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: 문지기에 활동 남기기 (VM 켜기 전에 — 켜진 직후 데몬이 쉬는 중으로 보고 끄지 않게)
+        env:
+          VM_HOST: ${{ vars.VM_HOST }}
+        run: curl -s -o /dev/null --max-time 10 "https://$VM_HOST/api/v1/meta" || true
       - name: VM 켜기 (꺼져 있으면)
         run: |
           state=$(az vm get-instance-view -g "$RG" -n "$VM" \
@@ -70,8 +74,6 @@ jobs:
           VM_HOST: ${{ vars.VM_HOST }}
           VM_API_IP: ${{ vars.VM_API_IP }} # 문지기 전환 후에만 설정 (api 사설 IP). 비어 있으면 api 에 직접 SSH
         run: |
-          # 문지기 power 데몬에 활동을 남긴다 — 배포 도중 쉬는 중으로 보고 끄지 않게 (요청은 /touch 를 거친다)
-          curl -s -o /dev/null --max-time 10 "https://$VM_HOST/api/v1/meta" || true
           install -m 700 -d ~/.ssh
           printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
           printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts

@@ -49,7 +49,7 @@ def decide(now, last_activity, state, last_start, cfg: Config) -> str:
         if last_start is None or now - last_start >= timedelta(seconds=cfg.start_debounce_s):
             return "start"
         return "none"
-    if state == "running" and idle and not warm:
+    if state in ("running", "stopped") and idle and not warm:  # stopped(OS 종료만)도 과금 → deallocate
         return "stop"
     return "none"
 
@@ -63,14 +63,21 @@ class Daemon:
         self.state, self.state_at = "unknown", None
 
     def touch(self, headers=None) -> str:
-        """요청 1건. headers 는 일부러 읽지 않는다 (좌표·IP 무로그)."""
-        with self.lock:
-            now = self.clock()
-            self.last_activity = now
+        """요청 1건. headers 는 일부러 읽지 않는다 (좌표·IP 무로그).
+
+        활동만 기록하고, 다른 스레드가 Azure 를 부르는 중이면 기다리지 않고 돌아간다 —
+        ARM·IMDS 가 느릴 때 요청마다 스레드가 쌓여 문지기(1GB)가 멈추지 않게."""
+        now = self.clock()
+        self.last_activity = now
+        if not self.lock.acquire(blocking=False):
+            return "none"
+        try:
             fresh = self.state_at is not None and now - self.state_at < timedelta(seconds=self.cfg.state_cache_s)
             if fresh and self.state == "running":
                 return "none"  # 켜져 있으면 Azure 를 부르지 않는다 (요청마다 ARM 호출 방지)
             return self._act(now, refresh=not fresh)
+        finally:
+            self.lock.release()
 
     def tick(self) -> str:
         with self.lock:
