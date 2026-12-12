@@ -3,7 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source deploy/target.env
-ssh -i "$SSH_KEY" "$SSH_USER@$HOST" 'cd /srv/runveal
+source deploy/ssh.sh
+api_ssh 'cd /srv/runveal
   for _ in $(seq 60); do
     [ "$(sudo docker compose ps api --format "{{.Health}}")" = healthy ] && { echo "api healthy"; exit 0; }
     sleep 5

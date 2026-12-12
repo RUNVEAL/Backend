@@ -12,6 +12,14 @@ spring:
     problemdetails:
       enabled: true
 
+  # 엔티티가 아직 0개라 DB 연결을 기동에서 뺀다 (기동 3~5초 단축 — 요청 시 VM 을 깨울 때 그만큼 빨리 뜬다).
+  # 회원 엔티티를 넣을 때 이 autoconfigure.exclude 블록을 지운다.
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration
+      - org.springframework.boot.data.jpa.autoconfigure.DataJpaRepositoriesAutoConfiguration
+
   # PostgreSQL — 접속 정보는 환경변수로 주입, 로컬 기본값 제공
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/runmap}
