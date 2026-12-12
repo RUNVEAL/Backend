@@ -8,9 +8,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source deploy/target.env
+source deploy/ssh.sh
 R=/srv/runveal
-ssh_() { ssh -i "$SSH_KEY" "$SSH_USER@$HOST" "$@"; }
-scp_() { scp -q -i "$SSH_KEY" "$@"; }
+ssh_() { api_ssh "$@"; }
+scp_() { api_scp "$@"; }
 
 MODE=${1:-build}
 case $MODE in
@@ -26,10 +27,10 @@ esac
 [[ $SHA =~ ^[0-9a-zA-Z._-]+$ ]] || { echo "sha 형식 이상: $SHA"; exit 1; }
 
 if [ -n "${JAR:-}" ]; then
-  scp_ "$JAR" "$SSH_USER@$HOST:/tmp/app-$SHA.jar"
+  scp_ "$JAR" "$API_TARGET:/tmp/app-$SHA.jar"
   ssh_ "sudo install -m 644 /tmp/app-$SHA.jar $R/releases/app-$SHA.jar && rm /tmp/app-$SHA.jar"
 fi
-scp_ deploy/compose.yml deploy/Caddyfile "$SSH_USER@$HOST:/tmp/"
+scp_ deploy/compose.yml deploy/Caddyfile "$API_TARGET:/tmp/"
 
 # 링크를 바꾸고 api·caddy 를 다시 만든다 (Caddyfile 은 파일 하나 bind mount 라 재생성해야 새 내용이 들어간다)
 switch() {
@@ -37,10 +38,11 @@ switch() {
     [ -f releases/app-$1.jar ] || { echo 'jar 없음: $1'; exit 1; }
     [ -e maps/current ] || { echo 'maps/current 없음 — push-map.sh --activate 먼저'; exit 1; }
     sudo ln -sfn releases/app-$1.jar app.jar
-    sudo docker compose up -d --force-recreate api caddy && sudo docker compose up -d"
+    sudo COMPOSE_PROFILES=$EDGE_PROFILE docker compose up -d --force-recreate api &&
+      sudo COMPOSE_PROFILES=$EDGE_PROFILE docker compose up -d --remove-orphans"
 }
 verify() {
-  bash deploy/wait-healthy.sh &&
+  bash deploy/wait-healthy.sh && gate_meta_snapshot &&
     python3 deploy/smoke.py "https://$HOST" --version "$(ssh_ "sudo sed -n 's/^MAP_VERSION=//p' $R/.env")"
 }
 

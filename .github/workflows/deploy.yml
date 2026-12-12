@@ -68,11 +68,14 @@ jobs:
           VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
           VM_KNOWN_HOSTS: ${{ vars.VM_KNOWN_HOSTS }}
           VM_HOST: ${{ vars.VM_HOST }}
+          VM_API_IP: ${{ vars.VM_API_IP }} # 문지기 전환 후에만 설정 (api 사설 IP). 비어 있으면 api 에 직접 SSH
         run: |
+          # 문지기 power 데몬에 활동을 남긴다 — 배포 도중 쉬는 중으로 보고 끄지 않게 (요청은 /touch 를 거친다)
+          curl -s -o /dev/null --max-time 10 "https://$VM_HOST/api/v1/meta" || true
           install -m 700 -d ~/.ssh
           printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
           printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          printf 'RG=%s\nVM=%s\nHOST=%s\nSSH_USER=runveal\nSSH_KEY=%s\n' "$RG" "$VM" "$VM_HOST" ~/.ssh/deploy > deploy/target.env
+          printf 'RG=%s\nVM=%s\nHOST=%s\nAPI_IP=%s\nSSH_USER=runveal\nSSH_KEY=%s\n' "$RG" "$VM" "$VM_HOST" "$VM_API_IP" ~/.ssh/deploy > deploy/target.env
           bash deploy/gha-ssh.sh open
       - name: 배포 (실패하면 직전 jar 로 자동 롤백)
         run: RELEASE_SHA="${GITHUB_SHA::7}" bash deploy/release.sh --jar app.jar

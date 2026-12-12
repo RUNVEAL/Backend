@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source deploy/target.env
-NSG=${NSG:-runveal-apiNSG} # 이름 고정: CI 아이덴티티는 NSG 에만 권한이 있어 RG 목록 조회를 못 한다
+NSG=${NSG:-$([ -n "${API_IP:-}" ] && echo runveal-gateNSG || echo runveal-apiNSG)} # 전환 후엔 문지기가 SSH 입구 # 이름 고정: CI 아이덴티티는 NSG 에만 권한이 있어 RG 목록 조회를 못 한다
 RULE=gha-ssh-${GITHUB_RUN_ID:?GitHub Actions 안에서만}
 
 stale() {
