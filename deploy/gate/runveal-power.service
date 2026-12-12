@@ -1,0 +1,19 @@
+# 문지기 VM: 큰 서버(runveal-api) 전원 관리. setup.sh install 이 /etc/systemd/system 에 둔다.
+[Unit]
+Description=RUNVEAL api VM power (wake on request, deallocate when idle)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/runveal/power.py
+EnvironmentFile=/etc/runveal/power.env
+Restart=always
+RestartSec=3
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
