@@ -31,6 +31,10 @@ class FakeAzure:
 
 
 class PowerTest(unittest.TestCase):
+    def test_default_has_no_warm_hours(self):
+        # 기본은 전부 끄고 요청 시에만 켠다: 아침 7시에도 30분 쉬면 끈다
+        self.assertEqual(decide(kst("07:00"), kst("06:20"), "running", None, Config()), "stop")
+
     def test_warm_hours_boundaries(self):
         s = "06-09,18-24"
         for hm, want in [("05:59", False), ("06:00", True), ("08:59", True), ("09:00", False),

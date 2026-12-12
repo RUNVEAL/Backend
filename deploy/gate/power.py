@@ -1,12 +1,12 @@
 """큰 서버(runveal-api) 전원 관리 — 문지기 VM에서 돈다.
 
 - 요청이 오면(Caddy forward_auth → GET 127.0.0.1:9180/touch) 활동을 기록하고, 꺼져 있으면 켠다.
-- 60초마다: 미리 켜 두는 시간대면 켜고, 시간대 밖에서 IDLE_MINUTES 동안 요청이 없으면 deallocate 한다
+- 60초마다: IDLE_MINUTES 동안 요청이 없으면 deallocate 한다 (WARM_HOURS 를 주면 그 시간대엔 미리 켜 둔다)
   (OS 종료만 하면 계속 과금되므로 반드시 deallocate).
 - 프라이버시: 요청의 URI·헤더·IP를 읽지도 남기지도 않는다. 로그는 상태 변화와 액션뿐.
 
 표준 라이브러리만 쓴다. Azure 는 이 VM 의 관리 ID(IMDS 토큰)로 ARM REST 를 직접 부른다.
-환경변수: SUBSCRIPTION_ID, RG(runveal-rg), VM(runveal-api), IDLE_MINUTES(30), WARM_HOURS("06-09,18-24", KST)
+환경변수: SUBSCRIPTION_ID, RG(runveal-rg), VM(runveal-api), IDLE_MINUTES(30), WARM_HOURS(기본 "" = 없음, 예 "06-09,18-24" KST)
 """
 import json
 import logging
@@ -26,7 +26,7 @@ OFF = ("deallocated", "stopped")
 @dataclass(frozen=True)
 class Config:
     idle_minutes: int = 30
-    warm_hours: str = "06-09,18-24"
+    warm_hours: str = ""  # 비우면 요청 시에만 켠다. 예: "06-09,18-24" (KST)
     start_debounce_s: int = 60
     state_cache_s: int = 15
 
@@ -166,7 +166,7 @@ def serve(daemon: Daemon, port=9180):
 def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     cfg = Config(idle_minutes=int(os.environ.get("IDLE_MINUTES", "30")),
-                 warm_hours=os.environ.get("WARM_HOURS", "06-09,18-24"))
+                 warm_hours=os.environ.get("WARM_HOURS", ""))
     azure = AzureVm(os.environ["SUBSCRIPTION_ID"], os.environ.get("RG", "runveal-rg"),
                     os.environ.get("VM", "runveal-api"))
     daemon = Daemon(clock=lambda: datetime.now(KST), azure=azure, cfg=cfg)

@@ -64,7 +64,7 @@ gh workflow run vm-power.yml -R RUNVEAL/Backend -f action=status
 gh run watch -R RUNVEAL/Backend $(gh run list -R RUNVEAL/Backend -w vm-power.yml -L 1 --json databaseId -q '.[0].databaseId')
 ```
 
-- 자동: 문지기의 power 데몬이 한다 (요청이 오면 켜기, 30분 쉬면 끄기, KST 06–09·18–24 는 켜 둠 — `/etc/runveal/power.env` 의 `IDLE_MINUTES`·`WARM_HOURS`). GitHub cron 은 8~15시간씩 늦게 돌아 뺐다
+- 자동: 문지기의 power 데몬이 한다 (요청이 오면 켜기, 30분 쉬면 끄기. 미리 켜 두는 시간대는 기본 없음 — 사용자가 늘면 `/etc/runveal/power.env` 에 `WARM_HOURS=06-09,18-24` 처럼 넣는다. 쉬는 시간은 `IDLE_MINUTES`). GitHub cron 은 8~15시간씩 늦게 돌아 뺐다
 - 휴대폰: GitHub 앱 → RUNVEAL/Backend → Actions → **VM power** → Run workflow
 - 클라우드 Claude(claude.ai/code): 환경 변수에 `GH_TOKEN` 이 있어야 한다. RUNVEAL/Backend 에 **Actions: Read and write** 만 준 fine-grained PAT 를 만들어 넣는다 (Azure 키는 필요 없다)
 - stop 은 배포와 같은 `concurrency` 그룹이라 배포 도중에 꺼지지 않는다 (start·status 는 따로 돌아서 대기 중인 배포를 밀어내지 않는다)
