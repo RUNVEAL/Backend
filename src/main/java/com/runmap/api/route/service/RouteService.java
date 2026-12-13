@@ -30,7 +30,11 @@ import java.util.Set;
 import java.util.function.Function;
 import org.springframework.stereotype.Service;
 
-/** 코스 후보를 여러 개 만들어 목표 거리 허용 범위 안의 것을 최대 3개 고른다 (API 명세 §3.2). 상태 없음. */
+/**
+ * 코스 후보를 여러 개 만들어 목표 거리 허용 범위 안의 것을 최대 3개 고른다 (API 명세 §3.2). 상태 없음.
+ *
+ * <p>순서: 새 길 긴 순 → 목표 거리 오차 작은 순 → 상승 고도 낮은 순 (화면설계서 B1 #8).
+ */
 @Service
 public class RouteService {
 
@@ -168,12 +172,17 @@ public class RouteService {
     return res.hasErrors() ? Optional.empty() : Optional.of(res.getBest());
   }
 
-  private static RouteRecommendResponse pick(String mapVersion, List<RouteDto> all, int target) {
+  static RouteRecommendResponse pick(String mapVersion, List<RouteDto> all, int target) {
     Map<String, RouteDto> distinct = new LinkedHashMap<>();
     all.forEach(r -> distinct.putIfAbsent(r.routeId(), r));
     List<RouteDto> best =
         distinct.values().stream()
-            .sorted(Comparator.comparingInt(r -> Math.abs(r.distanceM() - target)))
+            .sorted(
+                Comparator.<RouteDto>comparingInt(r -> r.newRoadM() == null ? 0 : r.newRoadM())
+                    .reversed()
+                    .thenComparingInt(r -> Math.abs(r.distanceM() - target))
+                    .thenComparing(
+                        RouteDto::elevationGainM, Comparator.nullsLast(Comparator.naturalOrder())))
             .limit(MAX_ROUTES)
             .toList();
     List<String> warnings =
