@@ -1,0 +1,60 @@
+# 문지기 VM 의 Caddy. 공인 IP·DNS 이름을 받고 큰 서버(runveal-api)를 앞에서 지킨다.
+# - 모든 요청은 forward_auth 로 power 데몬(/touch)에 알린다 → 큰 서버가 꺼져 있으면 켠다
+# - /maps · GET /api/v1/meta 는 여기서 바로 준다 (큰 서버를 기다리지 않는다)
+# - 나머지는 큰 서버로. 켜지는 중이면 최대 25초 붙잡았다가 넘기고, 그래도 안 뜨면 503 SERVER_STARTING
+# 접근 로그는 켜지 않는다 (URI 에 좌표가 있다). 검증: deploy/gate/test_hold.sh
+{
+	log default {
+		exclude http.log.error
+	}
+}
+
+{$SITE_ADDRESS} {
+	encode gzip
+
+	forward_auth {$TOUCH_UPSTREAM:127.0.0.1:9180} {
+		uri /touch
+	}
+
+	@internal path /livez /readyz /actuator /actuator/*
+	handle @internal {
+		respond 404
+	}
+
+	@meta {
+		method GET
+		path /api/v1/meta
+	}
+	handle @meta {
+		root * /srv/meta
+		rewrite * /meta.json
+		header Content-Type application/json
+		header Cache-Control "max-age=60"
+		file_server
+	}
+
+	handle_path /maps/* {
+		root * /srv/public-maps
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	handle {
+		reverse_proxy {$API_UPSTREAM} {
+			lb_try_duration 25s
+			lb_try_interval 1s
+			# 붙잡는 동안 POST 본문(/match, api 한도 256KB)을 다시 보낼 수 있게 버퍼에 둔다
+			request_buffers 512k
+			transport http {
+				dial_timeout 2s
+			}
+		}
+	}
+
+	# Caddy 가 만든 오류만 잡는다 (큰 서버가 보낸 503 BUSY 등은 그대로 통과)
+	handle_errors 502 503 504 {
+		header Content-Type application/json
+		header Retry-After 15
+		respond `{"status":503,"code":"SERVER_STARTING"}` 503
+	}
+}
