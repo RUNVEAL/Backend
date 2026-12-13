@@ -36,7 +36,11 @@ class MapGraphTest {
   }
 
   @Test
-  void namesAreasByPoint() {
+  void namesAreasByPoint() throws InterruptedException {
+    // 이름은 기동 후 백그라운드에서 읽힌다 (AreaNames) — 다 읽힐 때까지 최대 10초 기다린다
+    for (int i = 0; i < 200 && areaNames.nameAt(37.552241, 126.923243, "park").isEmpty(); i++) {
+      Thread.sleep(50);
+    }
     assertThat(areaNames.nameAt(37.552241, 126.923243, "park")).contains("홍익문화공원");
     assertThat(areaNames.nameAt(37.565021, 126.909624, "river")).contains("홍제천");
     assertThat(areaNames.nameAt(37.5552, 126.9236, "river")).isEmpty();

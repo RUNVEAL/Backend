@@ -1,6 +1,20 @@
 # 배포 운영 가이드
 
 서버 1대(Azure 서울, `Standard_B2s_v2` 2 vCPU · 8GB) + Docker Compose: `caddy`(HTTPS · `/maps/*` 정적 서빙) · `api`(jar) · `postgres`(회원 DB).
+
+**문지기 구조 (전환 후, `deploy/gate/`)**: 공인 IP·DNS 이름은 항상 켜진 작은 VM `runveal-gate`(B1s, 학생 무료)가 받는다.
+
+```
+앱 ─▶ runveal-gate (Caddy · power 데몬) ──VNet 8080──▶ runveal-api (api · postgres, 공인 IP 없음)
+       /maps · GET /api/v1/meta 는 문지기가 바로 응답 (스냅샷)
+       나머지는 api 로. api 가 꺼져 있으면 켜고 최대 25초 붙잡음 → 그래도 안 뜨면 503 SERVER_STARTING
+       30분 요청 없음 + KST 06–09·18–24 밖 → api deallocate
+```
+
+- 설치·전환·되돌리기: `deploy/gate/setup.sh create | role | install | cutover | rollback | check` (cutover 는 1~2분 끊김)
+- 전환 후 `target.env` 에 `API_IP`(api 사설 IP)가 생기고, 배포 스크립트는 문지기를 거쳐 api 에 SSH 한다 (`deploy/ssh.sh`)
+- api 의 `caddy` 는 compose profile `edge` 로 남겨 두었다 (전환 전·rollback 용)
+- 검증: `cd deploy/gate && python3 -m unittest test_power` · `bash deploy/gate/test_hold.sh` (로컬 docker) · `bash deploy/test_ssh.sh`
 jar 와 지도는 이미지에 굽지 않는다. VM `/srv/runveal` 에서 링크(`app.jar`, `maps/current`)만 바꿔 끼운다.
 
 ```
@@ -50,7 +64,7 @@ gh workflow run vm-power.yml -R RUNVEAL/Backend -f action=status
 gh run watch -R RUNVEAL/Backend $(gh run list -R RUNVEAL/Backend -w vm-power.yml -L 1 --json databaseId -q '.[0].databaseId')
 ```
 
-- 자동: 매일 **02:07 KST 끄기 · 09:07 KST 켜기** (`vm-power.yml` 의 `schedule`, 바꾸려면 cron 과 `case` 를 같이 수정). 수동으로 끈 날도 09:07 에 다시 켜진다
+- 자동: 문지기의 power 데몬이 한다 (요청이 오면 켜기, 30분 쉬면 끄기. 미리 켜 두는 시간대는 기본 없음 — 사용자가 늘면 `/etc/runveal/power.env` 에 `WARM_HOURS=06-09,18-24` 처럼 넣는다. 쉬는 시간은 `IDLE_MINUTES`). GitHub cron 은 8~15시간씩 늦게 돌아 뺐다
 - 휴대폰: GitHub 앱 → RUNVEAL/Backend → Actions → **VM power** → Run workflow
 - 클라우드 Claude(claude.ai/code): 환경 변수에 `GH_TOKEN` 이 있어야 한다. RUNVEAL/Backend 에 **Actions: Read and write** 만 준 fine-grained PAT 를 만들어 넣는다 (Azure 키는 필요 없다)
 - stop 은 배포와 같은 `concurrency` 그룹이라 배포 도중에 꺼지지 않는다 (start·status 는 따로 돌아서 대기 중인 배포를 밀어내지 않는다)
@@ -106,7 +120,7 @@ $S 'cd /srv/runveal && sudo docker compose logs --no-color | grep -cE "37\.5552|
 | `Standard_B2s_v2` 서울, 24시간 | 약 $76 |
 | 디스크 30GB StandardSSD + 고정 IP | 약 $6 |
 
-24시간 켜두면 약 5주. 자동 스케줄(하루 17시간, 월 약 $60)이면 약 7주. 안 쓰는 날은 `stop`. B 시리즈는 버스트형이라 CPU 크레딧을 다 쓰면 느려진다 (부하 테스트를 길게 돌릴 때 주의).
+24시간 켜두면 약 5주. 문지기 구조에선 api 는 켜진 시간만큼만 낸다 (문지기 B1s + 64GB P6 디스크는 학생 무료 750시간 안). 안 쓰는 날은 `stop`. B 시리즈는 버스트형이라 CPU 크레딧을 다 쓰면 느려진다 (부하 테스트를 길게 돌릴 때 주의).
 
 ## 아직 없는 것
 

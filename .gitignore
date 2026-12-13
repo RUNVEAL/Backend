@@ -63,3 +63,6 @@ deploy/.local/
 
 !deploy/.env.example
 deploy/target.env
+
+# python
+__pycache__/
