@@ -55,13 +55,24 @@ class RoutePickTest {
 
   @Test
   void emptyGivesNoRouteFound() {
-    RouteRecommendResponse res = RouteService.pick("v1", List.of(), TARGET);
+    RouteRecommendResponse res = RouteService.pick("v1", List.of(), TARGET, true);
     assertThat(res.routes()).isEmpty();
     assertThat(res.warnings()).containsExactly(RouteRecommendResponse.NO_ROUTE_FOUND);
   }
 
+  @Test
+  void emptyExploredSkipsNewRoad() {
+    // 탐험 기록 없음([]) → 전부 새 길이라 newRoadM ≈ 거리. 새 길 순이면 긴 코스가 1등이 된다 → 거리 오차부터
+    assertThat(idsOf(false, dto("long", 5700, 5650, 0), dto("near", 5010, 4990, 0)))
+        .containsExactly("near", "long");
+  }
+
   private static List<String> ids(RouteDto... routes) {
-    return RouteService.pick("v1", List.of(routes), TARGET).routes().stream()
+    return idsOf(true, routes);
+  }
+
+  private static List<String> idsOf(boolean hasExplored, RouteDto... routes) {
+    return RouteService.pick("v1", List.of(routes), TARGET, hasExplored).routes().stream()
         .map(RouteDto::routeId)
         .toList();
   }

@@ -590,6 +590,7 @@ REMATCH) · <code>points</code> <code>[[lng, lat]]</code></td>
      ├─ 순환 → 후보 k개 · 목표 ±15%
      └─ 편도 → 우회 경로 · 목표 ±10%
 ⑤ 새 길 긴 순 → 목표 거리 오차 작은 순 → 상승 고도 낮은 순, 최대 3개 (응답 순서 = 코스 A/B/C)
+     · 탐험 기록 없음(exploredSegmentIds 없음·[]) → 새 길 기준 건너뜀
      ├─ 0개   → 200 + 빈 배열 + NO_ROUTE_FOUND (→ B1-1)
      └─ 1~3개 → 경로 · 고도(≤100m 간격) · milestones · 새 길 · 태그
 ⑥ 응답 · 입력 폐기</code></pre>

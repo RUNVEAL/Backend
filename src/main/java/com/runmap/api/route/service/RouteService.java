@@ -102,7 +102,7 @@ public class RouteService {
           .filter(p -> within(p, target, LOOP_TOLERANCE))
           .ifPresent(p -> candidates.add(assembler.toDto(p, "LOOP", req)));
     }
-    return pick(req.mapVersion(), candidates, target);
+    return pick(req.mapVersion(), candidates, target, hasExplored(req));
   }
 
   // 최단이 목표보다 길면 B1-1 안내(D8). 아니면 최단 + 타원 경유지 8개 우회 중 ±10% 이내
@@ -115,7 +115,7 @@ public class RouteService {
     // 최단 = 선호 가중치(탐험 벌점·필터) 없는 진짜 최단 (명세 §3.2 규칙 3)
     Optional<ResponsePath> plain = route(request(List.of(start, end), Set.of(), null));
     if (plain.isEmpty()) {
-      return pick(req.mapVersion(), List.of(), target);
+      return pick(req.mapVersion(), List.of(), target, hasExplored(req));
     }
     ResponsePath shortest = plain.get();
     if (shortest.getDistance() > target) {
@@ -137,7 +137,7 @@ public class RouteService {
             .filter(p -> within(p, target, ONE_WAY_TOLERANCE))
             .map(p -> assembler.toDto(p, "ONE_WAY", req))
             .toList();
-    return pick(req.mapVersion(), candidates, target);
+    return pick(req.mapVersion(), candidates, target, hasExplored(req));
   }
 
   private static GHRequest request(
@@ -153,6 +153,10 @@ public class RouteService {
       r.setCustomModel(model);
     }
     return r;
+  }
+
+  private static boolean hasExplored(RouteRecommendRequest req) {
+    return req.exploredSegmentIds() != null && !req.exploredSegmentIds().isEmpty();
   }
 
   private static boolean within(ResponsePath p, int target, double tolerance) {
@@ -172,13 +176,16 @@ public class RouteService {
     return res.hasErrors() ? Optional.empty() : Optional.of(res.getBest());
   }
 
-  static RouteRecommendResponse pick(String mapVersion, List<RouteDto> all, int target) {
+  static RouteRecommendResponse pick(
+      String mapVersion, List<RouteDto> all, int target, boolean hasExplored) {
     Map<String, RouteDto> distinct = new LinkedHashMap<>();
     all.forEach(r -> distinct.putIfAbsent(r.routeId(), r));
     List<RouteDto> best =
         distinct.values().stream()
             .sorted(
-                Comparator.<RouteDto>comparingInt(r -> r.newRoadM() == null ? 0 : r.newRoadM())
+                // 탐험 기록이 없으면 전부 새 길(newRoadM ≈ 거리)이라 새 길 순 = 긴 순이 된다 → 건너뜀
+                Comparator.<RouteDto>comparingInt(
+                        r -> !hasExplored || r.newRoadM() == null ? 0 : r.newRoadM())
                     .reversed()
                     .thenComparingInt(r -> Math.abs(r.distanceM() - target))
                     .thenComparing(
