@@ -5,15 +5,26 @@ import com.graphhopper.GHResponse;
 import com.graphhopper.GraphHopper;
 import com.graphhopper.ResponsePath;
 import com.graphhopper.json.Statement;
+import com.graphhopper.routing.ev.RoadClass;
+import com.graphhopper.routing.ev.RoadEnvironment;
+import com.graphhopper.routing.ev.Subnetwork;
+import com.graphhopper.routing.util.DefaultSnapFilter;
+import com.graphhopper.routing.util.EdgeFilter;
+import com.graphhopper.routing.util.EncodingManager;
+import com.graphhopper.routing.util.SnapPreventionEdgeFilter;
+import com.graphhopper.storage.index.Snap;
 import com.graphhopper.util.CustomModel;
+import com.graphhopper.util.PMap;
 import com.graphhopper.util.Parameters;
 import com.graphhopper.util.exceptions.PointNotFoundException;
 import com.graphhopper.util.shapes.GHPoint;
 import com.runmap.api.global.error.BusinessException;
 import com.runmap.api.global.error.ErrorCode;
+import com.runmap.api.map.domain.AdminAreas;
 import com.runmap.api.map.domain.AreaEncodedValues;
 import com.runmap.api.map.domain.MapGraphFactory;
 import com.runmap.api.map.domain.SegmentIds;
+import com.runmap.api.route.domain.LoopVias;
 import com.runmap.api.route.domain.OneWayVias;
 import com.runmap.api.route.domain.RouteFilter;
 import com.runmap.api.route.dto.RouteRecommendRequest;
@@ -28,6 +39,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.IntStream;
 import org.springframework.stereotype.Service;
 
 /**
@@ -44,28 +56,74 @@ public class RouteService {
   public static final double ONE_WAY_TOLERANCE = 0.10;
   // ponytail: GH round_trip 은 짧게 나온다. fixture 실측 보정값(2·3km 10/10), 서울 그래프로 eval 후 조정
   static final double LOOP_DISTANCE_FACTOR = 1.1;
+  // 경유지에서 이보다 멀리 걷는 길이 없으면 "근처에 길 없음" (설계 2026-12-24)
+  static final double WAYPOINT_MAX_SNAP_M = 200;
+  // 라우팅 스냅과 같은 제외 목록 (MapGraphFactory routing.snap_preventions_default)
+  private static final List<String> SNAP_PREVENTIONS = List.of("tunnel", "bridge", "ferry");
 
   private final GraphHopper gh;
   private final RouteAssembler assembler;
   private final SegmentIds segmentIds;
+  private final AdminAreas adminAreas;
 
-  public RouteService(GraphHopper gh, RouteAssembler assembler, SegmentIds segmentIds) {
+  public RouteService(
+      GraphHopper gh, RouteAssembler assembler, SegmentIds segmentIds, AdminAreas adminAreas) {
     this.gh = gh;
     this.assembler = assembler;
     this.segmentIds = segmentIds;
+    this.adminAreas = adminAreas;
   }
 
   public RouteRecommendResponse recommend(RouteRecommendRequest req) {
     GHPoint start = round4(req.start());
+    List<GHPoint> waypoints = req.waypoints().stream().map(RouteService::round4).toList();
+    checkWaypoints(waypoints);
     Set<Integer> penalized =
         req.preferUnexplored() && req.exploredSegmentIds() != null
             ? segmentIds.edgesOf(req.exploredSegmentIds())
             : Set.of();
     CustomModel model = filterModel(req.filters());
     Function<List<GHPoint>, GHRequest> newRequest = points -> request(points, penalized, model);
-    return req.end() == null
-        ? loop(req, start, newRequest)
-        : oneWay(req, start, round4(req.end()), newRequest);
+    if (req.end() == null) {
+      // ponytail: 타원 루프는 경유지 1개 전용. MAX_WAYPOINTS 를 늘리면 순환은 구간별 우회를 새로 만든다
+      return waypoints.isEmpty()
+          ? loop(req, start, newRequest)
+          : loopVia(req, start, waypoints.get(0), newRequest);
+    }
+    GHPoint end = round4(req.end());
+    return waypoints.isEmpty()
+        ? oneWay(req, start, end, newRequest)
+        : oneWayVia(req, start, end, waypoints, newRequest);
+  }
+
+  // 지역 밖(행정동 폴리곤, /dong 과 같은 판정) → 걷는 길까지 200m 초과. 좌표는 에러에 싣지 않는다
+  private void checkWaypoints(List<GHPoint> waypoints) {
+    if (waypoints.isEmpty()) {
+      return;
+    }
+    EdgeFilter walkable = walkableFilter(gh);
+    for (int i = 0; i < waypoints.size(); i++) {
+      GHPoint w = waypoints.get(i);
+      if (adminAreas.codeAt(w.lat, w.lon).isEmpty()) {
+        throw new BusinessException(ErrorCode.WAYPOINT_OUT_OF_SERVICE_AREA).with("index", i);
+      }
+      Snap snap = gh.getLocationIndex().findClosest(w.lat, w.lon, walkable);
+      if (!snap.isValid() || snap.getQueryDistance() > WAYPOINT_MAX_SNAP_M) {
+        throw new BusinessException(ErrorCode.WAYPOINT_NOT_NEAR_ROAD).with("index", i);
+      }
+    }
+  }
+
+  // 엔진 스냅과 같은 조건: 고립망·무한 가중치(통행 불가·험한 산길) 제외 + 다리·터널·페리 제외
+  static EdgeFilter walkableFilter(GraphHopper gh) {
+    EncodingManager em = gh.getEncodingManager();
+    return new SnapPreventionEdgeFilter(
+        new DefaultSnapFilter(
+            gh.createWeighting(gh.getProfile(MapGraphFactory.PROFILE), new PMap()),
+            em.getBooleanEncodedValue(Subnetwork.key(MapGraphFactory.PROFILE))),
+        em.getEnumEncodedValue(RoadClass.KEY, RoadClass.class),
+        em.getEnumEncodedValue(RoadEnvironment.KEY, RoadEnvironment.class),
+        SNAP_PREVENTIONS);
   }
 
   // 필터 = 선호 가중치. LM 제약으로 곱은 1 이하만 → "공원 선호" = "공원 아닌 길 ×0.5"
@@ -100,7 +158,7 @@ public class RouteService {
       r.putHint(Parameters.Algorithms.RoundTrip.SEED, seed0 + i);
       route(r)
           .filter(p -> within(p, target, LOOP_TOLERANCE))
-          .ifPresent(p -> candidates.add(assembler.toDto(p, "LOOP", req)));
+          .ifPresent(p -> candidates.add(assembler.toDto(p, "LOOP", req, List.of())));
     }
     return pick(req.mapVersion(), candidates, target, hasExplored(req));
   }
@@ -115,15 +173,11 @@ public class RouteService {
     // 최단 = 선호 가중치(탐험 벌점·필터) 없는 진짜 최단 (명세 §3.2 규칙 3)
     Optional<ResponsePath> plain = route(request(List.of(start, end), Set.of(), null));
     if (plain.isEmpty()) {
-      return pick(req.mapVersion(), List.of(), target, hasExplored(req));
+      return none(req);
     }
     ResponsePath shortest = plain.get();
     if (shortest.getDistance() > target) {
-      return new RouteRecommendResponse(
-          req.mapVersion(),
-          List.of(),
-          List.of(RouteRecommendResponse.DESTINATION_FARTHER),
-          (int) Math.round(shortest.getDistance()));
+      return farther(req, shortest, RouteRecommendResponse.DESTINATION_FARTHER);
     }
     List<ResponsePath> paths = new ArrayList<>();
     paths.add(shortest);
@@ -135,9 +189,119 @@ public class RouteService {
     List<RouteDto> candidates =
         paths.stream()
             .filter(p -> within(p, target, ONE_WAY_TOLERANCE))
-            .map(p -> assembler.toDto(p, "ONE_WAY", req))
+            .map(p -> assembler.toDto(p, "ONE_WAY", req, List.of()))
             .toList();
     return pick(req.mapVersion(), candidates, target, hasExplored(req));
+  }
+
+  // 편도 + 경유지: 도착지가 멀면 그 경고가 먼저. 최단 [A, W…, B] 의 구간마다 타원 우회점(구간당 8/구간 수)을 끼운다
+  private RouteRecommendResponse oneWayVia(
+      RouteRecommendRequest req,
+      GHPoint start,
+      GHPoint end,
+      List<GHPoint> waypoints,
+      Function<List<GHPoint>, GHRequest> newRequest) {
+    int target = req.distanceM();
+    Optional<ResponsePath> direct = route(request(List.of(start, end), Set.of(), null));
+    if (direct.isEmpty()) {
+      return none(req);
+    }
+    if (direct.get().getDistance() > target) {
+      return farther(req, direct.get(), RouteRecommendResponse.DESTINATION_FARTHER);
+    }
+    List<GHPoint> stops = new ArrayList<>();
+    stops.add(start);
+    stops.addAll(waypoints);
+    stops.add(end);
+    List<Integer> userIdx = IntStream.rangeClosed(1, waypoints.size()).boxed().toList();
+    Optional<ResponsePath> plain = route(request(stops, Set.of(), null));
+    if (plain.isEmpty()) {
+      return none(req);
+    }
+    ResponsePath shortest = plain.get();
+    if (shortest.getDistance() > target) {
+      return farther(req, shortest, RouteRecommendResponse.WAYPOINT_FARTHER);
+    }
+    List<RouteDto> candidates = new ArrayList<>();
+    if (within(shortest, target, ONE_WAY_TOLERANCE)) {
+      candidates.add(assembler.toDto(shortest, "ONE_WAY", req, userIdx));
+    }
+    int legs = stops.size() - 1;
+    for (int j = 0; j < legs; j++) {
+      int leg = RouteAssembler.distanceTo(shortest, j + 1) - RouteAssembler.distanceTo(shortest, j);
+      double legTarget = target - (shortest.getDistance() - leg);
+      int insertAt = j + 1;
+      List<Integer> idx = userIdx.stream().map(i -> i >= insertAt ? i + 1 : i).toList();
+      for (GHPoint via :
+          OneWayVias.of(stops.get(j), stops.get(j + 1), legTarget, OneWayVias.COUNT / legs, 0)) {
+        List<GHPoint> points = new ArrayList<>(stops);
+        points.add(insertAt, via);
+        GHRequest r = newRequest.apply(points);
+        r.putHint(Parameters.Routing.PASS_THROUGH, true);
+        route(r)
+            .filter(p -> within(p, target, ONE_WAY_TOLERANCE))
+            .ifPresent(p -> candidates.add(assembler.toDto(p, "ONE_WAY", req, idx)));
+      }
+    }
+    return pick(req.mapVersion(), candidates, target, hasExplored(req));
+  }
+
+  // 순환 + 경유지: [A, v1, W, v2, A] 타원 루프 5개. ±15% 가 하나도 없을 때만 가는 길 우회 [A, v, W, A] 4개.
+  // 그냥 왕복 [A, W, A] 는 같은 길 반복이 커서(스파이크 33~43%) 후보에 넣지 않는다
+  private RouteRecommendResponse loopVia(
+      RouteRecommendRequest req,
+      GHPoint start,
+      GHPoint waypoint,
+      Function<List<GHPoint>, GHRequest> newRequest) {
+    int target = req.distanceM();
+    Optional<ResponsePath> plain = route(request(List.of(start, waypoint, start), Set.of(), null));
+    if (plain.isEmpty()) {
+      return none(req);
+    }
+    double shortest = plain.get().getDistance();
+    if (shortest > target) {
+      return farther(req, plain.get(), RouteRecommendResponse.WAYPOINT_FARTHER);
+    }
+    List<List<GHPoint>> loops = new ArrayList<>();
+    for (GHPoint[] v : LoopVias.of(start, waypoint, target)) {
+      loops.add(List.of(start, v[0], waypoint, v[1], start));
+    }
+    List<RouteDto> candidates = loopCandidates(req, loops, newRequest);
+    if (candidates.isEmpty()) {
+      List<List<GHPoint>> detours = new ArrayList<>();
+      for (GHPoint v : OneWayVias.of(start, waypoint, target - shortest / 2, 4, 0.5)) {
+        detours.add(List.of(start, v, waypoint, start));
+      }
+      candidates = loopCandidates(req, detours, newRequest);
+    }
+    return pick(req.mapVersion(), candidates, target, hasExplored(req));
+  }
+
+  // 사용자 경유지는 점 목록의 2번째 자리 ([A, v1, W, …] · [A, v, W, A])
+  private List<RouteDto> loopCandidates(
+      RouteRecommendRequest req,
+      List<List<GHPoint>> pointLists,
+      Function<List<GHPoint>, GHRequest> newRequest) {
+    List<RouteDto> out = new ArrayList<>();
+    for (List<GHPoint> points : pointLists) {
+      GHRequest r = newRequest.apply(points);
+      r.putHint(Parameters.Routing.PASS_THROUGH, true);
+      route(r)
+          .filter(p -> within(p, req.distanceM(), LOOP_TOLERANCE))
+          .ifPresent(p -> out.add(assembler.toDto(p, "LOOP", req, List.of(2))));
+    }
+    return out;
+  }
+
+  private static RouteRecommendResponse none(RouteRecommendRequest req) {
+    return pick(req.mapVersion(), List.of(), req.distanceM(), hasExplored(req));
+  }
+
+  // B1-1: 가중치 없는 최단도 목표보다 길다 → 최단 거리를 안내
+  private static RouteRecommendResponse farther(
+      RouteRecommendRequest req, ResponsePath shortest, String warning) {
+    return new RouteRecommendResponse(
+        req.mapVersion(), List.of(), List.of(warning), (int) Math.round(shortest.getDistance()));
   }
 
   private static GHRequest request(
