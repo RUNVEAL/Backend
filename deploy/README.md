@@ -21,7 +21,7 @@ jar 와 지도는 이미지에 굽지 않는다. VM `/srv/runveal` 에서 링크
 /srv/runveal/
 ├─ compose.yml · Caddyfile · .env (600, 비밀번호)
 ├─ releases/app-<sha>.jar      app.jar → releases/app-<sha>.jar
-├─ maps/<ver>/{graph,areas,admin,srtm,public}   maps/current → <ver>
+├─ maps/<ver>/{graph,admin,srtm,public}   maps/current → <ver>
 └─ public-maps/<ver>/          → https://<host>/maps/<ver>/manifest.json
 ```
 
@@ -82,8 +82,8 @@ bash deploy/release.sh --rollback <sha>   # 이미 올린 jar 로 (releases/ 에
 ## 지도 교체
 
 ```bash
-# 1) 번들 만들기 (graphDir = generateSegments 산출: 그래프 + segments.bin + manifest·index·segments-*.geojson)
-bash deploy/pack-map.sh <graphDir> <areasDir> <adminDir> <srtmDir> <YYYY-MM-DD>
+# 1) 번들 만들기 (graphDir = scripts/build_map.sh 산출 폴더)
+bash deploy/pack-map.sh <graphDir> <adminDir> <srtmDir> <YYYY-MM-DD>
 # 2) 올리기 (앱용 파일 먼저 공개) → 전환
 bash deploy/push-map.sh build/maps/runveal-map-<ver>.tar.gz --activate
 # 롤백: 이전 버전으로 전환
@@ -91,8 +91,10 @@ bash deploy/push-map.sh --activate-existing <이전 ver>
 ```
 
 - 같은 버전은 덮어쓰지 않는다 (수정 = 새 버전)
-- `areas/` 가 없으면 서버가 뜨지 않는다 (경로 정보 이름). `admin/` 이 없으면 `/match` 의 `sigunguCodes` 가 빈 배열 · `/routes` 경유지가 전부 422 `WAYPOINT_OUT_OF_SERVICE_AREA`
-- 우선님 번들(`server-bundle.zip` + `cdn-pack.zip`)은 두 zip 을 한 폴더에 풀면 `graphDir` 이다
+- **공원·하천 이름이 그래프에 들어간 뒤(2026-12)로는 새 서버가 옛 지도로 뜨지 않는다** (`area-names.txt` 없음). 그래서 순서가 있다
+  - 배포: 새 지도 `--activate` 먼저(옛 서버는 이름만 빠진 채 동작) → 새 서버. 새 지도를 켜기 전에 `main` 에 합치면 자동 배포가 실패하고 롤백된다
+  - 되돌리기: 옛 커밋에서 `release.sh --rollback` 먼저 → 옛 지도 `--activate-existing`
+- `admin/` 이 없으면 `/match` 의 `sigunguCodes` 가 빈 배열 · `/routes` 경유지가 전부 422 `WAYPOINT_OUT_OF_SERVICE_AREA`
 - 앱은 `/meta` 의 `mapVersions.current` 로 지도 버전을 안다 → 전환 전까지 새 버전 파일은 공개돼 있어도 아무도 안 받는다
 - ponytail: 서버는 지도 버전 1개만 지원. 전환하면 옛 버전 앱은 409 → 지도를 새로 받는다. 2개 동시 지원은 별도 작업
 

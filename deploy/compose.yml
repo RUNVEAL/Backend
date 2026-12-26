@@ -40,7 +40,6 @@ services:
       RUNVEAL_MAP_GRAPH_LOCATION: /maps/graph
       RUNVEAL_MAP_DATA_ACCESS: MMAP_RO # MMAP 은 쓰기 모드라 읽기 전용 지도에서 기동 실패
       RUNVEAL_MAP_SRTM_DIR: /maps/srtm
-      RUNVEAL_MAP_AREAS_DIR: /maps/areas
       RUNVEAL_MAP_ADMIN_DIR: /maps/admin
       RUNVEAL_RATE_LIMIT_ENABLED: "${RATE_LIMIT_ENABLED:-true}"
       DB_URL: jdbc:postgresql://postgres:5432/runveal
