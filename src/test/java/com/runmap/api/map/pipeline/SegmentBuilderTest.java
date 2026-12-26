@@ -3,6 +3,8 @@ package com.runmap.api.map.pipeline;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.graphhopper.GraphHopper;
+import com.graphhopper.routing.ev.BooleanEncodedValue;
+import com.graphhopper.routing.util.AllEdgesIterator;
 import com.graphhopper.storage.BaseGraph;
 import com.graphhopper.util.PointList;
 import java.util.Arrays;
@@ -117,5 +119,34 @@ class SegmentBuilderTest {
     assertThat(reversed[2]).isEqualTo(ids[0]);
     assertThat(reversed[1]).isEqualTo(ids[1]);
     assertThat(reversed[0]).isEqualTo(ids[2]);
+  }
+
+  @Test
+  void excludesOnlyEdgesTheFilterRejects() {
+    BaseGraph graph = new BaseGraph.Builder(1).create();
+    graph.edge(0, 1).setDistance(1);
+    graph.edge(1, 2).setDistance(1);
+    long[] ids = {10, 20};
+
+    SegmentBuilder.excludeUnreachable(graph, edge -> edge.getEdge() != 1, ids);
+
+    assertThat(ids).containsExactly(10, -1);
+  }
+
+  @Test
+  void roadsClosedToWalkersAreNotSegments() {
+    long[] ids = SegmentBuilder.build(gh);
+    BooleanEncodedValue foot = gh.getEncodingManager().getBooleanEncodedValue("foot_access");
+
+    AllEdgesIterator edge = gh.getBaseGraph().getAllEdges();
+    int excluded = 0;
+    while (edge.next()) {
+      boolean closed = !edge.get(foot) && !edge.getReverse(foot);
+      if (closed) {
+        assertThat(ids[edge.getEdge()]).isEqualTo(-1);
+      }
+      excluded += ids[edge.getEdge()] < 0 ? 1 : 0;
+    }
+    assertThat(excluded).isPositive().isLessThan(ids.length / 2);
   }
 }

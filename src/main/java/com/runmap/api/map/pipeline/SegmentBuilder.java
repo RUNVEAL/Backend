@@ -1,13 +1,19 @@
 package com.runmap.api.map.pipeline;
 
 import com.graphhopper.GraphHopper;
+import com.graphhopper.routing.ev.Subnetwork;
+import com.graphhopper.routing.util.AllEdgesIterator;
+import com.graphhopper.routing.util.DefaultSnapFilter;
+import com.graphhopper.routing.util.EdgeFilter;
 import com.graphhopper.storage.BaseGraph;
 import com.graphhopper.storage.NodeAccess;
 import com.graphhopper.util.EdgeExplorer;
 import com.graphhopper.util.EdgeIterator;
 import com.graphhopper.util.EdgeIteratorState;
 import com.graphhopper.util.FetchMode;
+import com.graphhopper.util.PMap;
 import com.graphhopper.util.PointList;
+import com.runmap.api.map.domain.MapGraphFactory;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -37,9 +43,27 @@ public final class SegmentBuilder {
 
   private record Chain(List<Integer> edges, int endA, int endB) {}
 
-  /** edgeId → segmentId 매핑. */
+  /** edgeId → segmentId 매핑. 경로 엔진이 갈 수 없는 길은 -1. */
   public static long[] build(GraphHopper gh) {
-    return build(gh.getBaseGraph());
+    long[] segmentIdByEdge = build(gh.getBaseGraph());
+    // 추천·매칭의 스냅과 같은 기준: 통행 불가·험한 산길(무한 가중치)과 고립된 길은 달릴 수 없으니 정복 대상이 아니다
+    EdgeFilter reachable =
+        new DefaultSnapFilter(
+            gh.createWeighting(gh.getProfile(MapGraphFactory.PROFILE), new PMap()),
+            gh.getEncodingManager()
+                .getBooleanEncodedValue(Subnetwork.key(MapGraphFactory.PROFILE)));
+    excludeUnreachable(gh.getBaseGraph(), reachable, segmentIdByEdge);
+    return segmentIdByEdge;
+  }
+
+  /** 번호를 다 매긴 뒤에 뺀다. 먼저 빼면 교차점 모양이 바뀌어 남은 길의 번호까지 달라진다. */
+  static void excludeUnreachable(BaseGraph graph, EdgeFilter reachable, long[] segmentIdByEdge) {
+    AllEdgesIterator edge = graph.getAllEdges();
+    while (edge.next()) {
+      if (!reachable.accept(edge)) {
+        segmentIdByEdge[edge.getEdge()] = -1;
+      }
+    }
   }
 
   static long[] build(BaseGraph graph) {
