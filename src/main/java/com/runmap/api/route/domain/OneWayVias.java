@@ -14,11 +14,16 @@ public final class OneWayVias {
   static final int COUNT = 8;
   // ponytail: 도로가 직선보다 25% 길다는 근사. 서울 그래프 eval 후 조정
   static final double DETOUR_FACTOR = 1.25;
-  private static final double M_PER_DEG_LAT = 111_320;
+  static final double M_PER_DEG_LAT = 111_320;
 
   private OneWayVias() {}
 
   public static List<GHPoint> of(GHPoint a, GHPoint b, int distanceM) {
+    return of(a, b, distanceM, COUNT, 0);
+  }
+
+  /** 점 k 의 각 t = 2π(k + phase)/count. phase 0.5 면 장축 위 점(왕복 꼬리)을 피한다. */
+  public static List<GHPoint> of(GHPoint a, GHPoint b, double distanceM, int count, double phase) {
     double mPerDegLng = M_PER_DEG_LAT * Math.cos(Math.toRadians(a.lat));
     double bx = (b.lon - a.lon) * mPerDegLng;
     double by = (b.lat - a.lat) * M_PER_DEG_LAT;
@@ -26,9 +31,9 @@ public final class OneWayVias {
     double focal = Math.hypot(bx, by) / 2;
     double minor = Math.sqrt(Math.max(semi * semi - focal * focal, 1));
     double angle = Math.atan2(by, bx);
-    List<GHPoint> vias = new ArrayList<>(COUNT);
-    for (int k = 0; k < COUNT; k++) {
-      double t = 2 * Math.PI * k / COUNT;
+    List<GHPoint> vias = new ArrayList<>(count);
+    for (int k = 0; k < count; k++) {
+      double t = 2 * Math.PI * (k + phase) / count;
       double ex = semi * Math.cos(t);
       double ey = minor * Math.sin(t);
       double wx = bx / 2 + ex * Math.cos(angle) - ey * Math.sin(angle);
