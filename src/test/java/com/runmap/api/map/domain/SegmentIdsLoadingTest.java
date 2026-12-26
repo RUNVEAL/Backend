@@ -41,7 +41,7 @@ class SegmentIdsLoadingTest {
 
   @Test
   void failsFastInProdWhenSegmentsBinMissing(@TempDir Path emptyDir) {
-    MapProperties missing = new MapProperties("v", "", emptyDir.toString(), "", "");
+    MapProperties missing = new MapProperties("v", "", emptyDir.toString(), "", "", "RAM_STORE");
     Environment prod = new MockEnvironment(); // 활성 프로파일 없음 = 운영
 
     assertThatThrownBy(() -> new SegmentIds(gh, missing, prod))
@@ -50,7 +50,7 @@ class SegmentIdsLoadingTest {
 
   @Test
   void usesIdentityInDevWhenSegmentsBinMissing(@TempDir Path emptyDir) {
-    MapProperties missing = new MapProperties("v", "", emptyDir.toString(), "", "");
+    MapProperties missing = new MapProperties("v", "", emptyDir.toString(), "", "", "RAM_STORE");
     MockEnvironment dev = new MockEnvironment();
     dev.setActiveProfiles("test");
 
