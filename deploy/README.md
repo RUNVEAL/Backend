@@ -91,7 +91,7 @@ bash deploy/push-map.sh --activate-existing <이전 ver>
 ```
 
 - 같은 버전은 덮어쓰지 않는다 (수정 = 새 버전)
-- `areas/` 가 없으면 서버가 뜨지 않는다 (경로 정보 이름). `admin/` 이 없으면 `/match` 의 `sigunguCodes` 가 빈 배열
+- `areas/` 가 없으면 서버가 뜨지 않는다 (경로 정보 이름). `admin/` 이 없으면 `/match` 의 `sigunguCodes` 가 빈 배열 · `/routes` 경유지가 전부 422 `WAYPOINT_OUT_OF_SERVICE_AREA`
 - 우선님 번들(`server-bundle.zip` + `cdn-pack.zip`)은 두 zip 을 한 폴더에 풀면 `graphDir` 이다
 - 앱은 `/meta` 의 `mapVersions.current` 로 지도 버전을 안다 → 전환 전까지 새 버전 파일은 공개돼 있어도 아무도 안 받는다
 - ponytail: 서버는 지도 버전 1개만 지원. 전환하면 옛 버전 앱은 409 → 지도를 새로 받는다. 2개 동시 지원은 별도 작업
