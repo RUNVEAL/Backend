@@ -40,6 +40,7 @@ public final class MapGraphFactory {
     GraphHopperConfig config = new GraphHopperConfig();
     config.putObject("datareader.file", p.osmFile());
     config.putObject("graph.location", p.graphLocation());
+    config.putObject("graph.dataaccess.default_type", p.dataAccess());
     config.putObject("graph.encoded_values", ENCODED_VALUES);
     config.putObject("graph.elevation.provider", "srtm");
     config.putObject("graph.elevation.cache_dir", p.srtmDir());

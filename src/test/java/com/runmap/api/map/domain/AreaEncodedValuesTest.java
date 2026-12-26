@@ -23,7 +23,8 @@ class AreaEncodedValuesTest {
         "src/test/resources/fixtures/seogyo.osm.pbf",
         graphDir.toString(),
         "src/test/resources/fixtures/srtm",
-        "src/test/resources/fixtures/areas");
+        "src/test/resources/fixtures/areas",
+        "RAM_STORE");
   }
 
   private static long nearParkCount(GraphHopper gh) {

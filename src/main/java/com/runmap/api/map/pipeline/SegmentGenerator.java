@@ -32,7 +32,8 @@ public final class SegmentGenerator {
             require("runveal.map.osm-file"),
             graphLocation,
             require("runveal.map.srtm-dir"),
-            require("runveal.map.areas-dir"));
+            require("runveal.map.areas-dir"),
+            "RAM_STORE");
 
     boolean fresh = !java.nio.file.Files.exists(java.nio.file.Path.of(graphLocation, "properties"));
     GraphHopper gh = MapGraphFactory.create(props).importOrLoad();
