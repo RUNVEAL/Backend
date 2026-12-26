@@ -18,6 +18,12 @@ public enum ErrorCode {
   TOO_MANY_SEGMENTS(HttpStatus.CONTENT_TOO_LARGE, "TOO_MANY_SEGMENTS", "too many segment ids"),
   OUT_OF_SERVICE_AREA(
       HttpStatus.UNPROCESSABLE_CONTENT, "OUT_OF_SERVICE_AREA", "outside of service area"),
+  WAYPOINT_OUT_OF_SERVICE_AREA(
+      HttpStatus.UNPROCESSABLE_CONTENT,
+      "WAYPOINT_OUT_OF_SERVICE_AREA",
+      "waypoint outside of service area"),
+  WAYPOINT_NOT_NEAR_ROAD(
+      HttpStatus.UNPROCESSABLE_CONTENT, "WAYPOINT_NOT_NEAR_ROAD", "no road near waypoint"),
   MATCH_FAILED(HttpStatus.UNPROCESSABLE_CONTENT, "MATCH_FAILED", "could not match to roads"),
   RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED", "rate limit exceeded"),
   INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "internal error"),

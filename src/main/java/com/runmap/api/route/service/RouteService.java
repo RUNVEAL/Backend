@@ -5,12 +5,21 @@ import com.graphhopper.GHResponse;
 import com.graphhopper.GraphHopper;
 import com.graphhopper.ResponsePath;
 import com.graphhopper.json.Statement;
+import com.graphhopper.routing.ev.BooleanEncodedValue;
+import com.graphhopper.routing.ev.RoadClass;
+import com.graphhopper.routing.ev.RoadEnvironment;
+import com.graphhopper.routing.ev.VehicleAccess;
+import com.graphhopper.routing.util.EdgeFilter;
+import com.graphhopper.routing.util.EncodingManager;
+import com.graphhopper.routing.util.SnapPreventionEdgeFilter;
+import com.graphhopper.storage.index.Snap;
 import com.graphhopper.util.CustomModel;
 import com.graphhopper.util.Parameters;
 import com.graphhopper.util.exceptions.PointNotFoundException;
 import com.graphhopper.util.shapes.GHPoint;
 import com.runmap.api.global.error.BusinessException;
 import com.runmap.api.global.error.ErrorCode;
+import com.runmap.api.map.domain.AdminAreas;
 import com.runmap.api.map.domain.AreaEncodedValues;
 import com.runmap.api.map.domain.MapGraphFactory;
 import com.runmap.api.map.domain.SegmentIds;
@@ -44,19 +53,28 @@ public class RouteService {
   public static final double ONE_WAY_TOLERANCE = 0.10;
   // ponytail: GH round_trip 은 짧게 나온다. fixture 실측 보정값(2·3km 10/10), 서울 그래프로 eval 후 조정
   static final double LOOP_DISTANCE_FACTOR = 1.1;
+  // 경유지에서 이보다 멀리 걷는 길이 없으면 "근처에 길 없음" (설계 2026-12-24)
+  static final double WAYPOINT_MAX_SNAP_M = 200;
+  // 라우팅 스냅과 같은 제외 목록 (MapGraphFactory routing.snap_preventions_default)
+  private static final List<String> SNAP_PREVENTIONS = List.of("tunnel", "bridge", "ferry");
 
   private final GraphHopper gh;
   private final RouteAssembler assembler;
   private final SegmentIds segmentIds;
+  private final AdminAreas adminAreas;
 
-  public RouteService(GraphHopper gh, RouteAssembler assembler, SegmentIds segmentIds) {
+  public RouteService(
+      GraphHopper gh, RouteAssembler assembler, SegmentIds segmentIds, AdminAreas adminAreas) {
     this.gh = gh;
     this.assembler = assembler;
     this.segmentIds = segmentIds;
+    this.adminAreas = adminAreas;
   }
 
   public RouteRecommendResponse recommend(RouteRecommendRequest req) {
     GHPoint start = round4(req.start());
+    List<GHPoint> waypoints = req.waypoints().stream().map(RouteService::round4).toList();
+    checkWaypoints(waypoints);
     Set<Integer> penalized =
         req.preferUnexplored() && req.exploredSegmentIds() != null
             ? segmentIds.edgesOf(req.exploredSegmentIds())
@@ -66,6 +84,35 @@ public class RouteService {
     return req.end() == null
         ? loop(req, start, newRequest)
         : oneWay(req, start, round4(req.end()), newRequest);
+  }
+
+  // 지역 밖(행정동 폴리곤, /dong 과 같은 판정) → 걷는 길까지 200m 초과. 좌표는 에러에 싣지 않는다
+  private void checkWaypoints(List<GHPoint> waypoints) {
+    if (waypoints.isEmpty()) {
+      return;
+    }
+    EdgeFilter walkable = walkableFilter();
+    for (int i = 0; i < waypoints.size(); i++) {
+      GHPoint w = waypoints.get(i);
+      if (adminAreas.codeAt(w.lat, w.lon).isEmpty()) {
+        throw new BusinessException(ErrorCode.WAYPOINT_OUT_OF_SERVICE_AREA).with("index", i);
+      }
+      Snap snap = gh.getLocationIndex().findClosest(w.lat, w.lon, walkable);
+      if (!snap.isValid() || snap.getQueryDistance() > WAYPOINT_MAX_SNAP_M) {
+        throw new BusinessException(ErrorCode.WAYPOINT_NOT_NEAR_ROAD).with("index", i);
+      }
+    }
+  }
+
+  private EdgeFilter walkableFilter() {
+    EncodingManager em = gh.getEncodingManager();
+    BooleanEncodedValue foot =
+        em.getBooleanEncodedValue(VehicleAccess.key(MapGraphFactory.PROFILE));
+    return new SnapPreventionEdgeFilter(
+        e -> e.get(foot) || e.getReverse(foot),
+        em.getEnumEncodedValue(RoadClass.KEY, RoadClass.class),
+        em.getEnumEncodedValue(RoadEnvironment.KEY, RoadEnvironment.class),
+        SNAP_PREVENTIONS);
   }
 
   // 필터 = 선호 가중치. LM 제약으로 곱은 1 이하만 → "공원 선호" = "공원 아닌 길 ×0.5"
