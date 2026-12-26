@@ -74,4 +74,12 @@ class RouteWaypointTest {
         .andExpect(jsonPath("$.code").value("WAYPOINT_NOT_NEAR_ROAD"))
         .andExpect(jsonPath("$.index").value(0));
   }
+
+  @Test
+  void noWaypointRoutesHaveEmptyWaypointAtM() throws Exception {
+    routes(LOOP_3K)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.routes[0].waypointAtM").isArray())
+        .andExpect(jsonPath("$.routes[*].waypointAtM[*]").isEmpty());
+  }
 }

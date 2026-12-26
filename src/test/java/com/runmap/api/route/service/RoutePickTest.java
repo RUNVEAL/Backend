@@ -80,6 +80,6 @@ class RoutePickTest {
   private static RouteDto dto(String id, int distanceM, Integer newRoadM, Integer gainM) {
     return new RouteDto(
         id, "LOOP", distanceM, 0, gainM, null, newRoadM, null, List.of(), List.of(), List.of(),
-        List.of());
+        List.of(), List.of());
   }
 }

@@ -147,7 +147,7 @@ public class RouteService {
       r.putHint(Parameters.Algorithms.RoundTrip.SEED, seed0 + i);
       route(r)
           .filter(p -> within(p, target, LOOP_TOLERANCE))
-          .ifPresent(p -> candidates.add(assembler.toDto(p, "LOOP", req)));
+          .ifPresent(p -> candidates.add(assembler.toDto(p, "LOOP", req, List.of())));
     }
     return pick(req.mapVersion(), candidates, target, hasExplored(req));
   }
@@ -182,7 +182,7 @@ public class RouteService {
     List<RouteDto> candidates =
         paths.stream()
             .filter(p -> within(p, target, ONE_WAY_TOLERANCE))
-            .map(p -> assembler.toDto(p, "ONE_WAY", req))
+            .map(p -> assembler.toDto(p, "ONE_WAY", req, List.of()))
             .toList();
     return pick(req.mapVersion(), candidates, target, hasExplored(req));
   }

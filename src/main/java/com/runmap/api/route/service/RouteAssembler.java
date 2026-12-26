@@ -54,7 +54,11 @@ public class RouteAssembler {
     this.areaNames = areaNames;
   }
 
-  public RouteDto toDto(ResponsePath p, String type, RouteRecommendRequest req) {
+  /**
+   * @param waypointPointIdx 요청 점 목록에서 사용자 경유지의 위치 (예: [A, v, W, B] → [2]). 자동 우회점은 넣지 않는다
+   */
+  public RouteDto toDto(
+      ResponsePath p, String type, RouteRecommendRequest req, List<Integer> waypointPointIdx) {
     PointList pl = p.getPoints();
     List<double[]> path = lngLat(pl);
     int distanceM = (int) Math.round(p.getDistance());
@@ -97,7 +101,8 @@ public class RouteAssembler {
         tags,
         path,
         segmentIdsOf(edges),
-        milestones);
+        milestones,
+        waypointPointIdx.stream().map(i -> distanceTo(p, i)).toList());
   }
 
   private record Segments(List<Piece> pieces, double parkM, double riverM) {}
@@ -163,6 +168,17 @@ public class RouteAssembler {
     }
     String name = snap.getClosestEdge().getName() + NEARBY_SUFFIX;
     return new Piece(m.kind(), name, m.startM(), m.endM());
+  }
+
+  /** 경로 시작부터 요청 점 requestPointIdx(엔진이 붙인 위치)까지 누적 거리(m). */
+  static int distanceTo(ResponsePath p, int requestPointIdx) {
+    PointList pl = p.getPoints();
+    int end = p.getWaypointIndices().get(requestPointIdx);
+    double cum = 0;
+    for (int i = 0; i < end; i++) {
+      cum += DIST.calcDist(pl.getLat(i), pl.getLon(i), pl.getLat(i + 1), pl.getLon(i + 1));
+    }
+    return (int) Math.round(cum);
   }
 
   // 경로 시작부터 distM 떨어진 경로 위 점 {lat, lng}
