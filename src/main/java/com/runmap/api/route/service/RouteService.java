@@ -350,7 +350,9 @@ public class RouteService {
     if (deadline.expired()) {
       return Optional.empty();
     }
-    r.putHint(Parameters.Routing.TIMEOUT_MS, deadline.remainingMillis());
+    // 엔진은 점과 점 사이마다 제한 시간을 새로 센다 → 남은 시간을 나눠 준다 (round_trip 은 갈 때·올 때 2번)
+    int legs = Math.max(2, r.getPoints().size() - 1);
+    r.putHint(Parameters.Routing.TIMEOUT_MS, Math.max(1, deadline.remainingMillis() / legs));
     GHResponse res = gh.route(r);
     int last = r.getPoints().size() - 1;
     for (Throwable t : res.getErrors()) {
