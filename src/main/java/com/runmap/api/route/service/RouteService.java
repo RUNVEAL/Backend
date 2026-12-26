@@ -5,15 +5,16 @@ import com.graphhopper.GHResponse;
 import com.graphhopper.GraphHopper;
 import com.graphhopper.ResponsePath;
 import com.graphhopper.json.Statement;
-import com.graphhopper.routing.ev.BooleanEncodedValue;
 import com.graphhopper.routing.ev.RoadClass;
 import com.graphhopper.routing.ev.RoadEnvironment;
-import com.graphhopper.routing.ev.VehicleAccess;
+import com.graphhopper.routing.ev.Subnetwork;
+import com.graphhopper.routing.util.DefaultSnapFilter;
 import com.graphhopper.routing.util.EdgeFilter;
 import com.graphhopper.routing.util.EncodingManager;
 import com.graphhopper.routing.util.SnapPreventionEdgeFilter;
 import com.graphhopper.storage.index.Snap;
 import com.graphhopper.util.CustomModel;
+import com.graphhopper.util.PMap;
 import com.graphhopper.util.Parameters;
 import com.graphhopper.util.exceptions.PointNotFoundException;
 import com.graphhopper.util.shapes.GHPoint;
@@ -100,7 +101,7 @@ public class RouteService {
     if (waypoints.isEmpty()) {
       return;
     }
-    EdgeFilter walkable = walkableFilter();
+    EdgeFilter walkable = walkableFilter(gh);
     for (int i = 0; i < waypoints.size(); i++) {
       GHPoint w = waypoints.get(i);
       if (adminAreas.codeAt(w.lat, w.lon).isEmpty()) {
@@ -113,12 +114,13 @@ public class RouteService {
     }
   }
 
-  private EdgeFilter walkableFilter() {
+  // 엔진 스냅과 같은 조건: 고립망·무한 가중치(통행 불가·험한 산길) 제외 + 다리·터널·페리 제외
+  static EdgeFilter walkableFilter(GraphHopper gh) {
     EncodingManager em = gh.getEncodingManager();
-    BooleanEncodedValue foot =
-        em.getBooleanEncodedValue(VehicleAccess.key(MapGraphFactory.PROFILE));
     return new SnapPreventionEdgeFilter(
-        e -> e.get(foot) || e.getReverse(foot),
+        new DefaultSnapFilter(
+            gh.createWeighting(gh.getProfile(MapGraphFactory.PROFILE), new PMap()),
+            em.getBooleanEncodedValue(Subnetwork.key(MapGraphFactory.PROFILE))),
         em.getEnumEncodedValue(RoadClass.KEY, RoadClass.class),
         em.getEnumEncodedValue(RoadEnvironment.KEY, RoadEnvironment.class),
         SNAP_PREVENTIONS);
