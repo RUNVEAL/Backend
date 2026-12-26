@@ -102,6 +102,8 @@ bash deploy/push-map.sh --activate-existing <이전 ver>
 source deploy/target.env; S="ssh -i $SSH_KEY $SSH_USER@$HOST"
 $S 'cd /srv/runveal && sudo docker compose ps'
 $S 'cd /srv/runveal && sudo docker compose logs api --tail 100'
+# 계산 자리: busy(503 수) · wait(대기) · run(계산). kind 는 routes · match · match_bulk
+$S 'curl -s "localhost:8080/actuator/metrics/runveal.compute.busy?tag=kind:routes"'
 # 로그에 좌표·IP 가 없는지 (0 이어야 함)
 $S 'cd /srv/runveal && sudo docker compose logs --no-color | grep -cE "37\.5552|126\.9236|remote_ip|client_ip"'
 ```

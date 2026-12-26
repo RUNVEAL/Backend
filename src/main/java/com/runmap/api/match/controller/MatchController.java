@@ -69,7 +69,9 @@ public class MatchController {
     request.validate();
     mapVersions.check(request.mapVersion());
     return slots.run(
-        request.purpose() != MatchPurpose.LIVE,
-        () -> matchService.match(request.mapVersion(), request.points()));
+        request.purpose() == MatchPurpose.LIVE
+            ? ExecutionSlots.Kind.MATCH
+            : ExecutionSlots.Kind.MATCH_BULK,
+        deadline -> matchService.match(request.mapVersion(), request.points(), deadline));
   }
 }
