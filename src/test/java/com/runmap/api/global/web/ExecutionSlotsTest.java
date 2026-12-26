@@ -9,6 +9,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.runmap.api.global.error.BusinessException;
 import com.runmap.api.global.error.ErrorCode;
 import com.runmap.api.global.web.ExecutionSlots.Kind;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.AfterEach;
@@ -24,7 +25,7 @@ class ExecutionSlotsTest {
   }
 
   private static ExecutionSlots slots(int cores) {
-    return new ExecutionSlots(cores, Duration.ofMillis(100));
+    return new ExecutionSlots(cores, Duration.ofMillis(100), new SimpleMeterRegistry());
   }
 
   /** release 가 열릴 때까지 자리를 잡는 요청을 띄우고, 계산이 시작된 뒤 돌아온다. */
@@ -131,5 +132,30 @@ class ExecutionSlotsTest {
         .isInstanceOf(BusinessException.class)
         .extracting("retryAfterSeconds")
         .satisfies(s -> assertThat((Integer) s).isBetween(2, 5));
+  }
+
+  @Test
+  void recordsRunsAndBusyPerKind() throws Exception {
+    SimpleMeterRegistry meters = new SimpleMeterRegistry();
+    ExecutionSlots slots = new ExecutionSlots(2, Duration.ofMillis(100), meters);
+    slots.run(ROUTES, deadline -> "x");
+    hold(slots, MATCH);
+    assertBusy(slots, MATCH); // 자리 없음
+    assertThatThrownBy(
+        () ->
+            slots.run(
+                ROUTES,
+                deadline -> {
+                  throw Deadline.busy(); // 시간 초과
+                }));
+
+    assertThat(meters.get("runveal.compute.run").tag("kind", "routes").timer().count())
+        .isEqualTo(2);
+    assertThat(meters.get("runveal.compute.wait").tag("kind", "match").timer().count())
+        .isEqualTo(2);
+    assertThat(meters.get("runveal.compute.busy").tag("kind", "match").counter().count())
+        .isEqualTo(1);
+    assertThat(meters.get("runveal.compute.busy").tag("kind", "routes").counter().count())
+        .isEqualTo(1);
   }
 }

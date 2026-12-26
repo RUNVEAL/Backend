@@ -1,7 +1,11 @@
 package com.runmap.api.global.web;
 
+import com.runmap.api.global.error.BusinessException;
+import com.runmap.api.global.error.ErrorCode;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -30,6 +34,7 @@ public class ExecutionSlots {
     MATCH_BULK(Duration.ofSeconds(12));
 
     private final Duration limit;
+    private final String tag = name().toLowerCase(Locale.ROOT);
 
     Kind(Duration limit) {
       this.limit = limit;
@@ -42,35 +47,51 @@ public class ExecutionSlots {
   private final Semaphore bulk = new Semaphore(1, true);
   private final ExecutorService workers;
   private final Duration wait;
+  private final MeterRegistry meters;
 
   @Autowired
-  public ExecutionSlots() {
-    this(Runtime.getRuntime().availableProcessors(), Duration.ofSeconds(2));
+  public ExecutionSlots(MeterRegistry meters) {
+    this(Runtime.getRuntime().availableProcessors(), Duration.ofSeconds(2), meters);
   }
 
-  public ExecutionSlots(int cores, Duration wait) {
+  public ExecutionSlots(int cores, Duration wait, MeterRegistry meters) {
     this.all = new Semaphore(cores, true);
     this.matches = new Semaphore(Math.max(1, cores - 1), true);
     this.workers =
         Executors.newFixedThreadPool(
             cores, Thread.ofPlatform().daemon().name("compute-", 0).factory());
     this.wait = wait;
+    this.meters = meters;
   }
 
+  /** 지표: runveal.compute.wait · run · busy. 태그는 kind 하나뿐이다 (좌표·IP를 넣지 않는다). */
   public <T> T run(Kind kind, Function<Deadline, T> work) {
+    try {
+      return execute(kind, work);
+    } catch (BusinessException e) {
+      if (e.getErrorCode() == ErrorCode.SERVER_BUSY) {
+        meters.counter("runveal.compute.busy", "kind", kind.tag).increment();
+      }
+      throw e;
+    }
+  }
+
+  private <T> T execute(Kind kind, Function<Deadline, T> work) {
     List<Semaphore> slots =
         switch (kind) {
           case ROUTES -> List.of(all);
           case MATCH -> List.of(matches, all);
           case MATCH_BULK -> List.of(bulk, matches, all);
         };
-    acquire(slots);
+    meters.timer("runveal.compute.wait", "kind", kind.tag).record(() -> acquire(slots));
     // 자리는 계산이 정말 끝났을 때 돌려준다. 부른 쪽이 먼저 떠나도 CPU는 계속 쓰고 있다
     Future<T> result =
         workers.submit(
             () -> {
               try {
-                return work.apply(Deadline.after(kind.limit));
+                return meters
+                    .timer("runveal.compute.run", "kind", kind.tag)
+                    .record(() -> work.apply(Deadline.after(kind.limit)));
               } finally {
                 slots.forEach(Semaphore::release);
               }
