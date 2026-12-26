@@ -23,6 +23,7 @@ import com.runmap.api.map.domain.AdminAreas;
 import com.runmap.api.map.domain.AreaEncodedValues;
 import com.runmap.api.map.domain.MapGraphFactory;
 import com.runmap.api.map.domain.SegmentIds;
+import com.runmap.api.route.domain.LoopVias;
 import com.runmap.api.route.domain.OneWayVias;
 import com.runmap.api.route.domain.RouteFilter;
 import com.runmap.api.route.dto.RouteRecommendRequest;
@@ -83,7 +84,10 @@ public class RouteService {
     CustomModel model = filterModel(req.filters());
     Function<List<GHPoint>, GHRequest> newRequest = points -> request(points, penalized, model);
     if (req.end() == null) {
-      return loop(req, start, newRequest);
+      // ponytail: 타원 루프는 경유지 1개 전용. MAX_WAYPOINTS 를 늘리면 순환은 구간별 우회를 새로 만든다
+      return waypoints.isEmpty()
+          ? loop(req, start, newRequest)
+          : loopVia(req, start, waypoints.get(0), newRequest);
     }
     GHPoint end = round4(req.end());
     return waypoints.isEmpty()
@@ -238,6 +242,53 @@ public class RouteService {
       }
     }
     return pick(req.mapVersion(), candidates, target, hasExplored(req));
+  }
+
+  // 순환 + 경유지: [A, v1, W, v2, A] 타원 루프 5개. ±15% 가 하나도 없을 때만 가는 길 우회 [A, v, W, A] 4개.
+  // 그냥 왕복 [A, W, A] 는 같은 길 반복이 커서(스파이크 33~43%) 후보에 넣지 않는다
+  private RouteRecommendResponse loopVia(
+      RouteRecommendRequest req,
+      GHPoint start,
+      GHPoint waypoint,
+      Function<List<GHPoint>, GHRequest> newRequest) {
+    int target = req.distanceM();
+    Optional<ResponsePath> plain = route(request(List.of(start, waypoint, start), Set.of(), null));
+    if (plain.isEmpty()) {
+      return none(req);
+    }
+    double shortest = plain.get().getDistance();
+    if (shortest > target) {
+      return farther(req, plain.get(), RouteRecommendResponse.WAYPOINT_FARTHER);
+    }
+    List<List<GHPoint>> loops = new ArrayList<>();
+    for (GHPoint[] v : LoopVias.of(start, waypoint, target)) {
+      loops.add(List.of(start, v[0], waypoint, v[1], start));
+    }
+    List<RouteDto> candidates = loopCandidates(req, loops, newRequest);
+    if (candidates.isEmpty()) {
+      List<List<GHPoint>> detours = new ArrayList<>();
+      for (GHPoint v : OneWayVias.of(start, waypoint, target - shortest / 2, 4, 0.5)) {
+        detours.add(List.of(start, v, waypoint, start));
+      }
+      candidates = loopCandidates(req, detours, newRequest);
+    }
+    return pick(req.mapVersion(), candidates, target, hasExplored(req));
+  }
+
+  // 사용자 경유지는 점 목록의 2번째 자리 ([A, v1, W, …] · [A, v, W, A])
+  private List<RouteDto> loopCandidates(
+      RouteRecommendRequest req,
+      List<List<GHPoint>> pointLists,
+      Function<List<GHPoint>, GHRequest> newRequest) {
+    List<RouteDto> out = new ArrayList<>();
+    for (List<GHPoint> points : pointLists) {
+      GHRequest r = newRequest.apply(points);
+      r.putHint(Parameters.Routing.PASS_THROUGH, true);
+      route(r)
+          .filter(p -> within(p, req.distanceM(), LOOP_TOLERANCE))
+          .ifPresent(p -> out.add(assembler.toDto(p, "LOOP", req, List.of(2))));
+    }
+    return out;
   }
 
   private static RouteRecommendResponse none(RouteRecommendRequest req) {

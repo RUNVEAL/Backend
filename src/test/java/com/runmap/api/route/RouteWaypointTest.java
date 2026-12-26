@@ -152,4 +152,41 @@ class RouteWaypointTest {
   void waypointEqualsEndStillOk() throws Exception {
     oneWay(B, B, 3000).andExpect(status().isOk());
   }
+
+  private static final String LOOP_3K_VIA_W = with(LOOP_3K, "\"waypoints\":[" + W + "]");
+
+  @Test
+  void loopViaWithin15Percent() throws Exception {
+    String json =
+        routes(LOOP_3K_VIA_W)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.routes[*].type", everyItem(is("LOOP"))))
+            .andExpect(
+                jsonPath(
+                    "$.routes[*].distanceM",
+                    everyItem(both(greaterThanOrEqualTo(2550)).and(lessThanOrEqualTo(3450)))))
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    assertWaypointInside(json);
+  }
+
+  @Test
+  void loopViaWaypointFarther() throws Exception {
+    routes(
+            """
+            {"mapVersion":"2026-10-27","start":{"lat":37.5552,"lng":126.9236},"distanceM":1000,\
+            "waypoints":[{"lat":37.5640,"lng":126.9360}]}""")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.routes").isEmpty())
+        .andExpect(jsonPath("$.warnings[0]").value("WAYPOINT_FARTHER_THAN_DISTANCE"))
+        .andExpect(jsonPath("$.shortestDistanceM").value(greaterThan(1000)));
+  }
+
+  @Test
+  void loopViaSameRequestSameResponse() throws Exception {
+    String a = routes(LOOP_3K_VIA_W).andReturn().getResponse().getContentAsString();
+    String b = routes(LOOP_3K_VIA_W).andReturn().getResponse().getContentAsString();
+    assertThat(a).isEqualTo(b);
+  }
 }
