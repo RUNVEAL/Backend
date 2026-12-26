@@ -1,65 +1,133 @@
 package com.runmap.api.global.web;
 
+import static com.runmap.api.global.web.ExecutionSlots.Kind.MATCH;
+import static com.runmap.api.global.web.ExecutionSlots.Kind.MATCH_BULK;
+import static com.runmap.api.global.web.ExecutionSlots.Kind.ROUTES;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.runmap.api.global.error.BusinessException;
 import com.runmap.api.global.error.ErrorCode;
+import com.runmap.api.global.web.ExecutionSlots.Kind;
 import java.time.Duration;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 class ExecutionSlotsTest {
 
-  private static Void hold(CountDownLatch started, CountDownLatch release) {
-    started.countDown();
-    try {
-      release.await();
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-    }
-    return null;
+  private final CountDownLatch release = new CountDownLatch(1);
+
+  @AfterEach
+  void releaseHeldWork() {
+    release.countDown();
   }
 
-  @Test
-  void rejectsWhenFullAfterWait() throws Exception {
-    ExecutionSlots slots = new ExecutionSlots(1, Duration.ofMillis(100));
+  private static ExecutionSlots slots(int cores) {
+    return new ExecutionSlots(cores, Duration.ofMillis(100));
+  }
+
+  /** release 가 열릴 때까지 자리를 잡는 요청을 띄우고, 계산이 시작된 뒤 돌아온다. */
+  private Thread hold(ExecutionSlots slots, Kind kind) throws InterruptedException {
     CountDownLatch started = new CountDownLatch(1);
-    CountDownLatch release = new CountDownLatch(1);
-    CompletableFuture.runAsync(() -> slots.run(false, () -> hold(started, release)));
+    Thread caller =
+        Thread.ofVirtual()
+            .start(
+                () ->
+                    slots.run(
+                        kind,
+                        deadline -> {
+                          started.countDown();
+                          try {
+                            release.await();
+                          } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                          }
+                          return null;
+                        }));
     started.await();
-    assertThatThrownBy(() -> slots.run(false, () -> "x"))
-        .isInstanceOf(BusinessException.class)
+    return caller;
+  }
+
+  private static void assertBusy(ExecutionSlots slots, Kind kind) {
+    assertThatThrownBy(() -> slots.run(kind, deadline -> "x"))
         .extracting("errorCode")
         .isEqualTo(ErrorCode.SERVER_BUSY);
+  }
+
+  @Test
+  void matchesLeaveOneCoreForRoutes() throws Exception {
+    ExecutionSlots slots = slots(2);
+    hold(slots, MATCH);
+
+    assertBusy(slots, MATCH);
+    assertThat(slots.<String>run(ROUTES, deadline -> "route")).isEqualTo("route");
+  }
+
+  @Test
+  void singleCoreStillRunsBoth() {
+    ExecutionSlots slots = slots(1);
+
+    assertThat(slots.<String>run(MATCH, deadline -> "match")).isEqualTo("match");
+    assertThat(slots.<String>run(ROUTES, deadline -> "route")).isEqualTo("route");
+  }
+
+  @Test
+  void bulkRunsOneAtATime() throws Exception {
+    ExecutionSlots slots = slots(4);
+    hold(slots, MATCH_BULK);
+
+    assertBusy(slots, MATCH_BULK);
+    assertThat(slots.<String>run(MATCH, deadline -> "live")).isEqualTo("live");
+  }
+
+  @Test
+  void workRunsOnPlatformThread() throws Exception {
+    // 가상 스레드는 CPU 계산 중 양보하지 않아 계산이 캐리어를 다 잡으면 /readyz 까지 멈춘다
+    boolean[] virtual = {true};
+    Thread.ofVirtual()
+        .start(
+            () ->
+                virtual[0] = slots(1).<Boolean>run(ROUTES, d -> Thread.currentThread().isVirtual()))
+        .join();
+
+    assertThat(virtual[0]).isFalse();
+  }
+
+  @Test
+  void businessExceptionPassesThrough() {
+    assertThatThrownBy(
+            () ->
+                slots(1)
+                    .run(
+                        MATCH,
+                        deadline -> {
+                          throw new BusinessException(ErrorCode.MATCH_FAILED);
+                        }))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(ErrorCode.MATCH_FAILED);
+  }
+
+  @Test
+  void interruptedCallerKeepsSlotUntilWorkEnds() throws Exception {
+    ExecutionSlots slots = slots(1);
+    Thread caller = hold(slots, ROUTES);
+
+    caller.interrupt();
+    caller.join();
+    assertBusy(slots, ROUTES);
+
     release.countDown();
+    assertThat(slots.<String>run(ROUTES, deadline -> "next")).isEqualTo("next");
   }
 
   @Test
-  void bulkRunsOneAtATimeEvenWithFreeSlots() throws Exception {
-    ExecutionSlots slots = new ExecutionSlots(4, Duration.ofMillis(100));
-    CountDownLatch started = new CountDownLatch(1);
-    CountDownLatch release = new CountDownLatch(1);
-    CompletableFuture.runAsync(() -> slots.run(true, () -> hold(started, release)));
-    started.await();
-    assertThatThrownBy(() -> slots.run(true, () -> "x")).isInstanceOf(BusinessException.class);
-    assertThat(slots.run(false, () -> "live")).isEqualTo("live");
-    release.countDown();
-  }
+  void busyCarriesRetryAfterBetween2And5() throws Exception {
+    ExecutionSlots slots = slots(1);
+    hold(slots, ROUTES);
 
-  @Test
-  void defaultPermitsLeaveOneCarrierFree() {
-    // 계산은 CPU만 쓴다 → 가상 스레드 캐리어를 다 잡으면 /meta·/readyz·대기 타이머가 멈춘다
-    assertThat(ExecutionSlots.defaultPermits(1)).isEqualTo(1);
-    assertThat(ExecutionSlots.defaultPermits(2)).isEqualTo(1);
-    assertThat(ExecutionSlots.defaultPermits(8)).isEqualTo(7);
-  }
-
-  @Test
-  void busyCarriesRetryAfterBetween2And5() {
-    ExecutionSlots slots = new ExecutionSlots(0, Duration.ofMillis(10));
-    assertThatThrownBy(() -> slots.run(false, () -> "x"))
+    assertThatThrownBy(() -> slots.run(ROUTES, deadline -> "x"))
         .isInstanceOf(BusinessException.class)
         .extracting("retryAfterSeconds")
         .satisfies(s -> assertThat((Integer) s).isBetween(2, 5));
