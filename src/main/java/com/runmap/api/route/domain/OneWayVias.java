@@ -11,7 +11,7 @@ import java.util.List;
  */
 public final class OneWayVias {
 
-  static final int COUNT = 8;
+  public static final int COUNT = 8;
   // ponytail: 도로가 직선보다 25% 길다는 근사. 서울 그래프 eval 후 조정
   static final double DETOUR_FACTOR = 1.25;
   static final double M_PER_DEG_LAT = 111_320;

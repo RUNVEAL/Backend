@@ -3,13 +3,22 @@ package com.runmap.api.route;
 import static com.runmap.api.TestBodies.LOOP_3K;
 import static com.runmap.api.TestBodies.with;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.both;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.everyItem;
+import static org.hamcrest.Matchers.greaterThan;
+import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.jayway.jsonpath.JsonPath;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -26,6 +35,27 @@ import org.springframework.test.web.servlet.ResultActions;
 class RouteWaypointTest {
 
   @Autowired MockMvc mvc;
+
+  private static final String W = "{\"lat\":37.5580,\"lng\":126.9280}";
+
+  private ResultActions oneWay(String end, String waypoint, int distanceM) throws Exception {
+    return routes(
+        """
+        {"mapVersion":"2026-10-27","start":{"lat":37.5552,"lng":126.9236},\
+        "end":%s,"distanceM":%d,"waypoints":[%s]}"""
+            .formatted(end, distanceM, waypoint));
+  }
+
+  // 코스마다 waypointAtM 이 하나이고 0 < 값 < distanceM
+  private static void assertWaypointInside(String json) {
+    List<Map<String, Object>> rs = JsonPath.read(json, "$.routes");
+    assertThat(rs).isNotEmpty();
+    for (Map<String, Object> r : rs) {
+      List<Integer> at = JsonPath.read(r, "$.waypointAtM");
+      assertThat(at).hasSize(1);
+      assertThat(at.get(0)).isPositive().isLessThan((Integer) r.get("distanceM"));
+    }
+  }
 
   private ResultActions routes(String body) throws Exception {
     return mvc.perform(post("/api/v1/routes").contentType(APPLICATION_JSON).content(body));
@@ -81,5 +111,45 @@ class RouteWaypointTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.routes[0].waypointAtM").isArray())
         .andExpect(jsonPath("$.routes[*].waypointAtM[*]").isEmpty());
+  }
+
+  private static final String B = "{\"lat\":37.5552,\"lng\":126.9326}";
+
+  @Test
+  void oneWayViaWithin10Percent() throws Exception {
+    String json =
+        oneWay(B, W, 3000)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.routes.length()").value(lessThanOrEqualTo(3)))
+            .andExpect(jsonPath("$.routes[*].type", everyItem(is("ONE_WAY"))))
+            .andExpect(
+                jsonPath(
+                    "$.routes[*].distanceM",
+                    everyItem(both(greaterThanOrEqualTo(2700)).and(lessThanOrEqualTo(3300)))))
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    assertWaypointInside(json);
+  }
+
+  @Test
+  void destinationFartherWinsOverWaypoint() throws Exception {
+    oneWay("{\"lat\":37.5640,\"lng\":126.9360}", W, 1000)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.warnings[0]").value("DESTINATION_FARTHER_THAN_DISTANCE"));
+  }
+
+  @Test
+  void waypointFartherThanDistance() throws Exception {
+    oneWay(B, "{\"lat\":37.5640,\"lng\":126.9236}", 1500)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.routes").isEmpty())
+        .andExpect(jsonPath("$.warnings[0]").value("WAYPOINT_FARTHER_THAN_DISTANCE"))
+        .andExpect(jsonPath("$.shortestDistanceM").value(greaterThan(1500)));
+  }
+
+  @Test
+  void waypointEqualsEndStillOk() throws Exception {
+    oneWay(B, B, 3000).andExpect(status().isOk());
   }
 }

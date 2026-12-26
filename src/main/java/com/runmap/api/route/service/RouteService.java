@@ -37,6 +37,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.IntStream;
 import org.springframework.stereotype.Service;
 
 /**
@@ -81,9 +82,13 @@ public class RouteService {
             : Set.of();
     CustomModel model = filterModel(req.filters());
     Function<List<GHPoint>, GHRequest> newRequest = points -> request(points, penalized, model);
-    return req.end() == null
-        ? loop(req, start, newRequest)
-        : oneWay(req, start, round4(req.end()), newRequest);
+    if (req.end() == null) {
+      return loop(req, start, newRequest);
+    }
+    GHPoint end = round4(req.end());
+    return waypoints.isEmpty()
+        ? oneWay(req, start, end, newRequest)
+        : oneWayVia(req, start, end, waypoints, newRequest);
   }
 
   // 지역 밖(행정동 폴리곤, /dong 과 같은 판정) → 걷는 길까지 200m 초과. 좌표는 에러에 싣지 않는다
@@ -162,15 +167,11 @@ public class RouteService {
     // 최단 = 선호 가중치(탐험 벌점·필터) 없는 진짜 최단 (명세 §3.2 규칙 3)
     Optional<ResponsePath> plain = route(request(List.of(start, end), Set.of(), null));
     if (plain.isEmpty()) {
-      return pick(req.mapVersion(), List.of(), target, hasExplored(req));
+      return none(req);
     }
     ResponsePath shortest = plain.get();
     if (shortest.getDistance() > target) {
-      return new RouteRecommendResponse(
-          req.mapVersion(),
-          List.of(),
-          List.of(RouteRecommendResponse.DESTINATION_FARTHER),
-          (int) Math.round(shortest.getDistance()));
+      return farther(req, shortest, RouteRecommendResponse.DESTINATION_FARTHER);
     }
     List<ResponsePath> paths = new ArrayList<>();
     paths.add(shortest);
@@ -185,6 +186,69 @@ public class RouteService {
             .map(p -> assembler.toDto(p, "ONE_WAY", req, List.of()))
             .toList();
     return pick(req.mapVersion(), candidates, target, hasExplored(req));
+  }
+
+  // 편도 + 경유지: 도착지가 멀면 그 경고가 먼저. 최단 [A, W…, B] 의 구간마다 타원 우회점(구간당 8/구간 수)을 끼운다
+  private RouteRecommendResponse oneWayVia(
+      RouteRecommendRequest req,
+      GHPoint start,
+      GHPoint end,
+      List<GHPoint> waypoints,
+      Function<List<GHPoint>, GHRequest> newRequest) {
+    int target = req.distanceM();
+    Optional<ResponsePath> direct = route(request(List.of(start, end), Set.of(), null));
+    if (direct.isEmpty()) {
+      return none(req);
+    }
+    if (direct.get().getDistance() > target) {
+      return farther(req, direct.get(), RouteRecommendResponse.DESTINATION_FARTHER);
+    }
+    List<GHPoint> stops = new ArrayList<>();
+    stops.add(start);
+    stops.addAll(waypoints);
+    stops.add(end);
+    List<Integer> userIdx = IntStream.rangeClosed(1, waypoints.size()).boxed().toList();
+    Optional<ResponsePath> plain = route(request(stops, Set.of(), null));
+    if (plain.isEmpty()) {
+      return none(req);
+    }
+    ResponsePath shortest = plain.get();
+    if (shortest.getDistance() > target) {
+      return farther(req, shortest, RouteRecommendResponse.WAYPOINT_FARTHER);
+    }
+    List<RouteDto> candidates = new ArrayList<>();
+    if (within(shortest, target, ONE_WAY_TOLERANCE)) {
+      candidates.add(assembler.toDto(shortest, "ONE_WAY", req, userIdx));
+    }
+    int legs = stops.size() - 1;
+    for (int j = 0; j < legs; j++) {
+      int leg = RouteAssembler.distanceTo(shortest, j + 1) - RouteAssembler.distanceTo(shortest, j);
+      double legTarget = target - (shortest.getDistance() - leg);
+      int insertAt = j + 1;
+      List<Integer> idx = userIdx.stream().map(i -> i >= insertAt ? i + 1 : i).toList();
+      for (GHPoint via :
+          OneWayVias.of(stops.get(j), stops.get(j + 1), legTarget, OneWayVias.COUNT / legs, 0)) {
+        List<GHPoint> points = new ArrayList<>(stops);
+        points.add(insertAt, via);
+        GHRequest r = newRequest.apply(points);
+        r.putHint(Parameters.Routing.PASS_THROUGH, true);
+        route(r)
+            .filter(p -> within(p, target, ONE_WAY_TOLERANCE))
+            .ifPresent(p -> candidates.add(assembler.toDto(p, "ONE_WAY", req, idx)));
+      }
+    }
+    return pick(req.mapVersion(), candidates, target, hasExplored(req));
+  }
+
+  private static RouteRecommendResponse none(RouteRecommendRequest req) {
+    return pick(req.mapVersion(), List.of(), req.distanceM(), hasExplored(req));
+  }
+
+  // B1-1: 가중치 없는 최단도 목표보다 길다 → 최단 거리를 안내
+  private static RouteRecommendResponse farther(
+      RouteRecommendRequest req, ResponsePath shortest, String warning) {
+    return new RouteRecommendResponse(
+        req.mapVersion(), List.of(), List.of(warning), (int) Math.round(shortest.getDistance()));
   }
 
   private static GHRequest request(
