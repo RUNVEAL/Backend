@@ -1,84 +1,123 @@
 package com.runmap.api.map.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.graphhopper.routing.util.CustomArea;
+import com.graphhopper.GraphHopper;
+import com.graphhopper.routing.ev.IntEncodedValue;
+import com.graphhopper.routing.util.AllEdgesIterator;
+import com.runmap.api.map.config.MapProperties;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
+import java.util.Set;
+import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
-import org.locationtech.jts.geom.Coordinate;
-import org.locationtech.jts.geom.GeometryFactory;
-import org.locationtech.jts.geom.Polygon;
+import org.junit.jupiter.api.io.TempDir;
 
+/** 지도를 만들 때 도로마다 구운 이름 번호({@code area_name})와 이름 표({@code area-names.txt}). */
 class AreaNamesTest {
 
-  private static final GeometryFactory GF = new GeometryFactory();
+  private static final String FIXTURE_AREAS = "src/test/resources/fixtures/areas";
 
-  /** lat 37.55~37.56 · lng 126.92~126.93 사각형 공원. */
-  private static CustomArea park(String name) {
-    Polygon box =
-        GF.createPolygon(
-            new Coordinate[] {
-              new Coordinate(126.92, 37.55),
-              new Coordinate(126.93, 37.55),
-              new Coordinate(126.93, 37.56),
-              new Coordinate(126.92, 37.56),
-              new Coordinate(126.92, 37.55)
-            });
-    return new CustomArea(Map.of("kind", "park", "name", name), List.of(box));
+  @TempDir Path graphDir;
+  @TempDir Path areasDir;
+
+  private GraphHopper baked(String areas) {
+    GraphHopper gh =
+        MapGraphFactory.create(
+                new MapProperties(
+                    "test",
+                    "src/test/resources/fixtures/seogyo.osm.pbf",
+                    graphDir.toString(),
+                    "src/test/resources/fixtures/srtm",
+                    areas,
+                    "RAM_STORE"))
+            .importOrLoad();
+    AreaEncodedValues.bake(gh, areas);
+    return gh;
   }
 
-  private static boolean eventually(java.util.function.BooleanSupplier ok)
-      throws InterruptedException {
-    for (int i = 0; i < 200; i++) {
-      if (ok.getAsBoolean()) {
-        return true;
-      }
-      Thread.sleep(10);
+  /** fixture 전체를 덮는 사각형 하나. */
+  private static String everywhere(String kind, String jsonName) {
+    return "{\"type\":\"Feature\",\"properties\":{\"kind\":\""
+        + kind
+        + "\",\"name\":"
+        + jsonName
+        + "},\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[126.0,37.0],[127.5,37.0],"
+        + "[127.5,38.0],[126.0,38.0],[126.0,37.0]]]}}";
+  }
+
+  private String areas(String... features) throws IOException {
+    Files.writeString(
+        areasDir.resolve("areas.geojson"),
+        "{\"type\":\"FeatureCollection\",\"features\":[" + String.join(",", features) + "]}");
+    return areasDir.toString();
+  }
+
+  /** 도로에 붙은 이름들. 이름 없음은 "-". */
+  private static Set<String> namesOnRoads(GraphHopper gh) {
+    AreaNames names = new AreaNames(gh);
+    IntEncodedValue ev = gh.getEncodingManager().getIntEncodedValue(AreaEncodedValues.AREA_NAME);
+    Set<String> found = new TreeSet<>();
+    AllEdgesIterator edge = gh.getBaseGraph().getAllEdges();
+    while (edge.next()) {
+      String name = names.nameOf(edge.get(ev));
+      found.add(name == null ? "-" : name);
     }
-    return false;
+    return found;
   }
 
   @Test
-  void nameAtIsEmptyUntilLoadedThenReturnsName() throws Exception {
-    CountDownLatch release = new CountDownLatch(1);
-    AreaNames names =
-        new AreaNames(
-            () -> {
-              try {
-                release.await(5, TimeUnit.SECONDS);
-              } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-              }
-              return List.of(park("서교공원"));
-            },
-            Executors.newSingleThreadExecutor());
+  void bakeStoresParkAndRiverNames() {
+    GraphHopper gh = baked(FIXTURE_AREAS);
 
-    // 로드 전: 막히지 않고 빈 값 (기동이 이 로드를 기다리지 않는다)
-    assertThat(names.nameAt(37.555, 126.925, "park")).isEmpty();
-
-    release.countDown();
-    assertThat(eventually(() -> names.nameAt(37.555, 126.925, "park").isPresent())).isTrue();
-    assertThat(names.nameAt(37.555, 126.925, "park")).contains("서교공원");
-    assertThat(names.nameAt(37.555, 126.925, "river")).isEmpty();
+    assertThat(namesOnRoads(gh)).contains("홍익문화공원", "홍제천", "-");
+    gh.close();
   }
 
   @Test
-  void loaderFailureKeepsReturningEmpty() throws Exception {
-    CountDownLatch ran = new CountDownLatch(1);
-    AreaNames names =
-        new AreaNames(
-            () -> {
-              ran.countDown();
-              throw new IllegalStateException("broken geojson");
-            },
-            Executors.newSingleThreadExecutor());
+  void parkWinsOverRiver() throws IOException {
+    GraphHopper gh = baked(areas(everywhere("river", "\"가천\""), everywhere("park", "\"나공원\"")));
 
-    assertThat(ran.await(2, TimeUnit.SECONDS)).isTrue();
-    Thread.sleep(50);
-    assertThat(names.nameAt(37.555, 126.925, "park")).isEmpty();
+    assertThat(namesOnRoads(gh)).containsExactly("나공원");
+    gh.close();
+  }
+
+  @Test
+  void unnamedParkDoesNotBorrowRiverName() throws IOException {
+    GraphHopper gh = baked(areas(everywhere("river", "\"가천\""), everywhere("park", "null")));
+
+    assertThat(namesOnRoads(gh)).containsExactly("-");
+    gh.close();
+  }
+
+  @Test
+  void newlineInNameDoesNotShiftNumbers() throws IOException {
+    GraphHopper gh = baked(areas(everywhere("river", "\"가\\r\\n나\""), everywhere("park", "\"다\"")));
+
+    assertThat(Files.readAllLines(graphDir.resolve(AreaNames.FILE))).isEqualTo(List.of("가 나", "다"));
+    assertThat(namesOnRoads(gh)).containsExactly("다");
+    gh.close();
+  }
+
+  @Test
+  void missingNameTableFailsWithReason() throws IOException {
+    GraphHopper gh = baked(FIXTURE_AREAS);
+    Files.delete(graphDir.resolve(AreaNames.FILE));
+
+    assertThatThrownBy(() -> new AreaNames(gh))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining(AreaNames.FILE);
+    gh.close();
+  }
+
+  @Test
+  void bakeWithoutAreasStillWritesAnEmptyTable() {
+    GraphHopper gh = baked("");
+
+    assertThat(namesOnRoads(gh)).containsExactly("-");
+    gh.close();
   }
 }

@@ -6,7 +6,6 @@ import com.graphhopper.GHRequest;
 import com.graphhopper.GHResponse;
 import com.graphhopper.GraphHopper;
 import com.runmap.api.map.domain.AreaEncodedValues;
-import com.runmap.api.map.domain.AreaNames;
 import com.runmap.api.map.domain.MapGraphFactory;
 import com.runmap.api.map.domain.SegmentIds;
 import java.util.List;
@@ -20,7 +19,6 @@ import org.springframework.test.context.ActiveProfiles;
 class MapGraphTest {
 
   @Autowired GraphHopper gh;
-  @Autowired AreaNames areaNames;
   @Autowired SegmentIds segmentIds;
 
   @Test
@@ -33,17 +31,6 @@ class MapGraphTest {
     assertThat(res.getBest().getPoints().is3D()).isTrue();
     assertThat(gh.getEncodingManager().hasEncodedValue(AreaEncodedValues.NEAR_PARK)).isTrue();
     assertThat(gh.getEncodingManager().hasEncodedValue(AreaEncodedValues.NEAR_RIVER)).isTrue();
-  }
-
-  @Test
-  void namesAreasByPoint() throws InterruptedException {
-    // 이름은 기동 후 백그라운드에서 읽힌다 (AreaNames) — 다 읽힐 때까지 최대 10초 기다린다
-    for (int i = 0; i < 200 && areaNames.nameAt(37.552241, 126.923243, "park").isEmpty(); i++) {
-      Thread.sleep(50);
-    }
-    assertThat(areaNames.nameAt(37.552241, 126.923243, "park")).contains("홍익문화공원");
-    assertThat(areaNames.nameAt(37.565021, 126.909624, "river")).contains("홍제천");
-    assertThat(areaNames.nameAt(37.5552, 126.9236, "river")).isEmpty();
   }
 
   @Test

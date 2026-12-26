@@ -31,7 +31,9 @@ public final class MapGraphFactory {
           + ", "
           + AreaEncodedValues.NEAR_RIVER
           + ", "
-          + AreaEncodedValues.NEAR_SIGNAL;
+          + AreaEncodedValues.NEAR_SIGNAL
+          + ", "
+          + AreaEncodedValues.AREA_NAME;
 
   private MapGraphFactory() {}
 
