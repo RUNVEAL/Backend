@@ -12,12 +12,14 @@ import com.graphhopper.storage.BaseGraph;
 import com.graphhopper.util.PointList;
 import com.runmap.api.global.error.BusinessException;
 import com.runmap.api.global.error.ErrorCode;
+import com.runmap.api.global.web.Deadline;
 import com.runmap.api.map.domain.AdminAreas;
 import com.runmap.api.map.domain.MapGraphFactory;
 import com.runmap.api.map.domain.SegmentIds;
 import com.runmap.api.map.pipeline.SegmentBuilder;
 import com.runmap.api.match.dto.MatchResponse;
 import com.runmap.api.match.service.MatchService;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -33,6 +35,8 @@ import org.springframework.test.context.ActiveProfiles;
 @SpringBootTest
 @ActiveProfiles("test")
 class MatchServiceTest {
+
+  private static final Deadline RELAXED = Deadline.after(Duration.ofMinutes(10));
 
   @Autowired GraphHopper gh;
   @Autowired MatchService matchService;
@@ -56,10 +60,19 @@ class MatchServiceTest {
 
   @Test
   void matchesOnRoadTrackToSegments() {
-    MatchResponse res = matchService.match("2026-10-27", onRoadTrack());
+    MatchResponse res = matchService.match("2026-10-27", onRoadTrack(), RELAXED);
 
     assertThat(res.segmentIds()).isNotEmpty();
     assertThat(res.matchedDistanceM()).isGreaterThan(0);
+  }
+
+  /** 422 MATCH_FAILED 로 나가면 앱이 다시 보내지 않아 러닝 결과를 잃는다. */
+  @Test
+  void expiredDeadlineIsBusyNotMatchFailed() {
+    assertThatThrownBy(
+            () -> matchService.match("2026-10-27", onRoadTrack(), Deadline.after(Duration.ZERO)))
+        .extracting("errorCode")
+        .isEqualTo(ErrorCode.SERVER_BUSY);
   }
 
   @Test
@@ -68,7 +81,7 @@ class MatchServiceTest {
     // 맵매칭 거리는 왜곡되지만(짧거나 길게) raw GPS 거리는 실제 이동량을 반영한다.
     List<double[]> track = onRoadTrack();
 
-    MatchResponse res = matchService.match("2026-10-27", track);
+    MatchResponse res = matchService.match("2026-10-27", track, RELAXED);
 
     assertThat(res.gpsDistanceM()).isEqualTo((int) Math.round(rawDistanceM(track)));
   }
@@ -99,7 +112,7 @@ class MatchServiceTest {
         List.of(
             new double[] {120.0, 30.0}, new double[] {120.001, 30.0}, new double[] {120.002, 30.0});
 
-    assertThatThrownBy(() -> matchService.match("2026-10-27", offMap))
+    assertThatThrownBy(() -> matchService.match("2026-10-27", offMap, RELAXED))
         .isInstanceOfSatisfying(
             BusinessException.class,
             e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.OUT_OF_SERVICE_AREA));
@@ -112,7 +125,7 @@ class MatchServiceTest {
     mixed.add(new double[] {120.001, 30.0}); // 범위 밖
     mixed.addAll(onRoadTrack()); // 범위 안 run
 
-    MatchResponse res = matchService.match("2026-10-27", mixed);
+    MatchResponse res = matchService.match("2026-10-27", mixed, RELAXED);
 
     assertThat(res.segmentIds()).isNotEmpty();
     assertThat(res.matchedDistanceM()).isGreaterThan(0);
@@ -120,7 +133,7 @@ class MatchServiceTest {
 
   @Test
   void returnsSnappedPathForOnRoadTrack() {
-    MatchResponse res = matchService.match("2026-10-27", onRoadTrack());
+    MatchResponse res = matchService.match("2026-10-27", onRoadTrack(), RELAXED);
 
     assertThat(res.matchedPath()).isNotEmpty();
     assertThat(res.matchedPath().get(0)).hasSize(2); // [lng, lat]
@@ -180,14 +193,14 @@ class MatchServiceTest {
 
   @Test
   void returnsSigunguCodesForMatchedTrack() {
-    MatchResponse res = matchService.match("2026-10-27", onRoadTrack());
+    MatchResponse res = matchService.match("2026-10-27", onRoadTrack(), RELAXED);
 
     assertThat(res.sigunguCodes()).contains("G1"); // 서교동 → 합성 경계상 구 G1
   }
 
   @Test
   void returnsDongCodePerMatchedSegment() {
-    MatchResponse res = matchService.match("2026-10-27", onRoadTrack());
+    MatchResponse res = matchService.match("2026-10-27", onRoadTrack(), RELAXED);
 
     assertThat(res.dongBySegment()).isNotEmpty();
     assertThat(res.dongBySegment().values()).contains("B"); // 서교동 트랙 → 합성 경계상 동 B
@@ -205,7 +218,7 @@ class MatchServiceTest {
           }
         };
 
-    assertThatThrownBy(() -> failing.match("2026-10-27", onRoadTrack()))
+    assertThatThrownBy(() -> failing.match("2026-10-27", onRoadTrack(), RELAXED))
         .isInstanceOfSatisfying(
             BusinessException.class,
             e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.MATCH_FAILED))

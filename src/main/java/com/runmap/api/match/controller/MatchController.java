@@ -72,6 +72,6 @@ public class MatchController {
         request.purpose() == MatchPurpose.LIVE
             ? ExecutionSlots.Kind.MATCH
             : ExecutionSlots.Kind.MATCH_BULK,
-        deadline -> matchService.match(request.mapVersion(), request.points()));
+        deadline -> matchService.match(request.mapVersion(), request.points(), deadline));
   }
 }

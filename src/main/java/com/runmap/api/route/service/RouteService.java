@@ -20,6 +20,7 @@ import com.graphhopper.util.exceptions.PointNotFoundException;
 import com.graphhopper.util.shapes.GHPoint;
 import com.runmap.api.global.error.BusinessException;
 import com.runmap.api.global.error.ErrorCode;
+import com.runmap.api.global.web.Deadline;
 import com.runmap.api.map.domain.AdminAreas;
 import com.runmap.api.map.domain.AreaEncodedValues;
 import com.runmap.api.map.domain.MapGraphFactory;
@@ -74,7 +75,16 @@ public class RouteService {
     this.adminAreas = adminAreas;
   }
 
-  public RouteRecommendResponse recommend(RouteRecommendRequest req) {
+  /** 시간이 다 되면 그때까지 찾은 후보로 답하고, 하나도 없으면 SERVER_BUSY (API 명세 §2.5). */
+  public RouteRecommendResponse recommend(RouteRecommendRequest req, Deadline deadline) {
+    RouteRecommendResponse res = search(req, deadline);
+    if (res.warnings().contains(RouteRecommendResponse.NO_ROUTE_FOUND)) {
+      deadline.check(); // "코스가 없음"이 아니라 "다 못 찾음"
+    }
+    return res;
+  }
+
+  private RouteRecommendResponse search(RouteRecommendRequest req, Deadline deadline) {
     GHPoint start = round4(req.start());
     List<GHPoint> waypoints = req.waypoints().stream().map(RouteService::round4).toList();
     checkWaypoints(waypoints);
@@ -87,13 +97,13 @@ public class RouteService {
     if (req.end() == null) {
       // ponytail: 타원 루프는 경유지 1개 전용. MAX_WAYPOINTS 를 늘리면 순환은 구간별 우회를 새로 만든다
       return waypoints.isEmpty()
-          ? loop(req, start, newRequest)
-          : loopVia(req, start, waypoints.get(0), newRequest);
+          ? loop(req, start, newRequest, deadline)
+          : loopVia(req, start, waypoints.get(0), newRequest, deadline);
     }
     GHPoint end = round4(req.end());
     return waypoints.isEmpty()
-        ? oneWay(req, start, end, newRequest)
-        : oneWayVia(req, start, end, waypoints, newRequest);
+        ? oneWay(req, start, end, newRequest, deadline)
+        : oneWayVia(req, start, end, waypoints, newRequest, deadline);
   }
 
   // 지역 밖(행정동 폴리곤, /dong 과 같은 판정) → 걷는 길까지 200m 초과. 좌표는 에러에 싣지 않는다
@@ -148,7 +158,10 @@ public class RouteService {
   }
 
   private RouteRecommendResponse loop(
-      RouteRecommendRequest req, GHPoint start, Function<List<GHPoint>, GHRequest> newRequest) {
+      RouteRecommendRequest req,
+      GHPoint start,
+      Function<List<GHPoint>, GHRequest> newRequest,
+      Deadline deadline) {
     int target = req.distanceM();
     long seed0 = seedOf(req, start);
     List<RouteDto> candidates = new ArrayList<>();
@@ -156,7 +169,7 @@ public class RouteService {
       GHRequest r = newRequest.apply(List.of(start)).setAlgorithm(Parameters.Algorithms.ROUND_TRIP);
       r.putHint(Parameters.Algorithms.RoundTrip.DISTANCE, target * LOOP_DISTANCE_FACTOR);
       r.putHint(Parameters.Algorithms.RoundTrip.SEED, seed0 + i);
-      route(r)
+      route(r, deadline)
           .filter(p -> within(p, target, LOOP_TOLERANCE))
           .ifPresent(p -> candidates.add(assembler.toDto(p, "LOOP", req, List.of())));
     }
@@ -168,10 +181,11 @@ public class RouteService {
       RouteRecommendRequest req,
       GHPoint start,
       GHPoint end,
-      Function<List<GHPoint>, GHRequest> newRequest) {
+      Function<List<GHPoint>, GHRequest> newRequest,
+      Deadline deadline) {
     int target = req.distanceM();
     // 최단 = 선호 가중치(탐험 벌점·필터) 없는 진짜 최단 (명세 §3.2 규칙 3)
-    Optional<ResponsePath> plain = route(request(List.of(start, end), Set.of(), null));
+    Optional<ResponsePath> plain = route(request(List.of(start, end), Set.of(), null), deadline);
     if (plain.isEmpty()) {
       return none(req);
     }
@@ -184,7 +198,7 @@ public class RouteService {
     for (GHPoint via : OneWayVias.of(start, end, target)) {
       GHRequest r = newRequest.apply(List.of(start, via, end));
       r.putHint(Parameters.Routing.PASS_THROUGH, true);
-      route(r).ifPresent(paths::add);
+      route(r, deadline).ifPresent(paths::add);
     }
     List<RouteDto> candidates =
         paths.stream()
@@ -200,9 +214,10 @@ public class RouteService {
       GHPoint start,
       GHPoint end,
       List<GHPoint> waypoints,
-      Function<List<GHPoint>, GHRequest> newRequest) {
+      Function<List<GHPoint>, GHRequest> newRequest,
+      Deadline deadline) {
     int target = req.distanceM();
-    Optional<ResponsePath> direct = route(request(List.of(start, end), Set.of(), null));
+    Optional<ResponsePath> direct = route(request(List.of(start, end), Set.of(), null), deadline);
     if (direct.isEmpty()) {
       return none(req);
     }
@@ -214,7 +229,7 @@ public class RouteService {
     stops.addAll(waypoints);
     stops.add(end);
     List<Integer> userIdx = IntStream.rangeClosed(1, waypoints.size()).boxed().toList();
-    Optional<ResponsePath> plain = route(request(stops, Set.of(), null));
+    Optional<ResponsePath> plain = route(request(stops, Set.of(), null), deadline);
     if (plain.isEmpty()) {
       return none(req);
     }
@@ -238,7 +253,7 @@ public class RouteService {
         points.add(insertAt, via);
         GHRequest r = newRequest.apply(points);
         r.putHint(Parameters.Routing.PASS_THROUGH, true);
-        route(r)
+        route(r, deadline)
             .filter(p -> within(p, target, ONE_WAY_TOLERANCE))
             .ifPresent(p -> candidates.add(assembler.toDto(p, "ONE_WAY", req, idx)));
       }
@@ -252,9 +267,11 @@ public class RouteService {
       RouteRecommendRequest req,
       GHPoint start,
       GHPoint waypoint,
-      Function<List<GHPoint>, GHRequest> newRequest) {
+      Function<List<GHPoint>, GHRequest> newRequest,
+      Deadline deadline) {
     int target = req.distanceM();
-    Optional<ResponsePath> plain = route(request(List.of(start, waypoint, start), Set.of(), null));
+    Optional<ResponsePath> plain =
+        route(request(List.of(start, waypoint, start), Set.of(), null), deadline);
     if (plain.isEmpty()) {
       return none(req);
     }
@@ -266,13 +283,13 @@ public class RouteService {
     for (GHPoint[] v : LoopVias.of(start, waypoint, target)) {
       loops.add(List.of(start, v[0], waypoint, v[1], start));
     }
-    List<RouteDto> candidates = loopCandidates(req, loops, newRequest);
+    List<RouteDto> candidates = loopCandidates(req, loops, newRequest, deadline);
     if (candidates.isEmpty()) {
       List<List<GHPoint>> detours = new ArrayList<>();
       for (GHPoint v : OneWayVias.of(start, waypoint, target - shortest / 2, 4, 0.5)) {
         detours.add(List.of(start, v, waypoint, start));
       }
-      candidates = loopCandidates(req, detours, newRequest);
+      candidates = loopCandidates(req, detours, newRequest, deadline);
     }
     return pick(req.mapVersion(), candidates, target, hasExplored(req));
   }
@@ -281,12 +298,13 @@ public class RouteService {
   private List<RouteDto> loopCandidates(
       RouteRecommendRequest req,
       List<List<GHPoint>> pointLists,
-      Function<List<GHPoint>, GHRequest> newRequest) {
+      Function<List<GHPoint>, GHRequest> newRequest,
+      Deadline deadline) {
     List<RouteDto> out = new ArrayList<>();
     for (List<GHPoint> points : pointLists) {
       GHRequest r = newRequest.apply(points);
       r.putHint(Parameters.Routing.PASS_THROUGH, true);
-      route(r)
+      route(r, deadline)
           .filter(p -> within(p, req.distanceM(), LOOP_TOLERANCE))
           .ifPresent(p -> out.add(assembler.toDto(p, "LOOP", req, List.of(2))));
     }
@@ -328,7 +346,11 @@ public class RouteService {
   }
 
   // 출발·도착이 지역 밖이면 422. 생성한 경유지가 밖이거나 엔진이 실패하면 후보 하나만 버린다
-  private Optional<ResponsePath> route(GHRequest r) {
+  private Optional<ResponsePath> route(GHRequest r, Deadline deadline) {
+    if (deadline.expired()) {
+      return Optional.empty();
+    }
+    r.putHint(Parameters.Routing.TIMEOUT_MS, deadline.remainingMillis());
     GHResponse res = gh.route(r);
     int last = r.getPoints().size() - 1;
     for (Throwable t : res.getErrors()) {

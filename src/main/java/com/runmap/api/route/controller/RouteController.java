@@ -29,6 +29,7 @@ public class RouteController {
   public RouteRecommendResponse recommend(@RequestBody RouteRecommendRequest request) {
     request.validate();
     mapVersions.check(request.mapVersion());
-    return slots.run(ExecutionSlots.Kind.ROUTES, deadline -> routeService.recommend(request));
+    return slots.run(
+        ExecutionSlots.Kind.ROUTES, deadline -> routeService.recommend(request, deadline));
   }
 }
