@@ -562,14 +562,15 @@ REMATCH) · <code>points</code> <code>[[lng, lat]]</code></td>
 <td><code>mapVersion</code> · <code>start</code>(소수점 4자리) ·
 <code>end</code>(null = 순환 · 지도 탭) · <code>distanceM</code> ·
 <code>preferUnexplored</code> · <code>exploredSegmentIds</code> ·
-<code>filters</code> · <code>paceSecPerKm</code></td>
-<td>거리 1~21km · 500m 단위 · 기본 5km · 안 가본 길 기본 ON</td>
+<code>filters</code> · <code>paceSecPerKm</code> ·
+<code>waypoints</code>(경유지 · 최대 1개 · 지나는 순서)</td>
+<td>거리 1~21km · 500m 단위 · 기본 5km · 안 가본 길 기본 ON · 경유지 없으면 기존과 같음</td>
 </tr>
 <tr>
 <td>출력</td>
 <td><code>routes[0..3]</code> · <code>warnings</code></td>
 <td>경로 · 거리 · 시간 · 고도 · 고도 그래프 · 새 길 · 태그(최대 3) ·
-<strong>milestones</strong> · 길 번호</td>
+<strong>milestones</strong> · 길 번호 · <code>waypointAtM</code>(경유지까지 거리)</td>
 </tr>
 </tbody>
 </table></div>
@@ -583,12 +584,17 @@ REMATCH) · <code>points</code> <code>[[lng, lat]]</code></td>
 </ul>
 <h3 id="42-처리">4.2 처리</h3>
 <pre class="flow"><code>① 지도 버전 확인 · 동시 실행 자리 확보
+   └─ 경유지 점검: 행정동 밖 → 422 WAYPOINT_OUT_OF_SERVICE_AREA · 걷는 길 200m 밖 → 422 WAYPOINT_NOT_NEAR_ROAD
 ② 요청 한 번짜리 가중치 생성                (달린 길에 벌점 · 저장 없음)
 ③ 도착지 있으면 최단 거리 확인
      └─ 최단 거리 &gt; 선택 거리 → 200 + routes: [] + DESTINATION_FARTHER_THAN_DISTANCE + shortestDistanceM (→ B1-1)
+③' 경유지 있으면 경유지를 지나는 최단 거리 확인 (편도는 ③ 다음)
+     └─ 최단 거리 &gt; 선택 거리 → 200 + routes: [] + WAYPOINT_FARTHER_THAN_DISTANCE + shortestDistanceM (→ B1-1 경유지 바꾸기)
 ④ 후보 코스 여러 개 생성
      ├─ 순환 → 후보 k개 · 목표 ±15%
-     └─ 편도 → 우회 경로 · 목표 ±10%
+     ├─ 편도 → 우회 경로 · 목표 ±10%
+     ├─ 순환 + 경유지 → 경유지를 지나는 타원 루프 5개 (없으면 가는 길 우회 4개) · ±15%
+     └─ 편도 + 경유지 → 구간마다 우회 · ±10%
 ⑤ 새 길 긴 순 → 목표 거리 오차 작은 순 → 상승 고도 낮은 순, 최대 3개 (응답 순서 = 코스 A/B/C)
      · 탐험 기록 없음(exploredSegmentIds 없음·[]) → 새 길 기준 건너뜀
      ├─ 0개   → 200 + 빈 배열 + NO_ROUTE_FOUND (→ B1-1)
@@ -894,7 +900,8 @@ API 명세가 우선)</p>
 </tr>
 <tr>
 <td>422</td>
-<td><code>OUT_OF_SERVICE_AREA</code> · <code>MATCH_FAILED</code></td>
+<td><code>OUT_OF_SERVICE_AREA</code> · <code>MATCH_FAILED</code> ·
+<code>WAYPOINT_OUT_OF_SERVICE_AREA</code> · <code>WAYPOINT_NOT_NEAR_ROAD</code>(<code>/routes</code>만, <code>index</code>)</td>
 <td><code>NO_MATCH</code> · 기록은 저장 · 정복 반영 없음 (D1 안내)</td>
 <td>토스트 · B0 유지</td>
 </tr>

@@ -24,4 +24,20 @@ class OneWayViasTest {
       assertThat(sum).isCloseTo(3000 / 1.25, withinPercentage(2));
     }
   }
+
+  @Test
+  void diagonalPhaseAvoidsMajorAxis() {
+    GHPoint a = new GHPoint(37.5552, 126.9236);
+    GHPoint b = new GHPoint(37.5552, 126.9326);
+    List<GHPoint> vias = OneWayVias.of(a, b, 3000, 4, 0.5);
+    assertThat(vias).hasSize(4);
+    DistanceCalc dc = DistanceCalcEarth.DIST_EARTH;
+    for (GHPoint w : vias) {
+      // A·B 는 같은 위도 → 장축 직선까지 수직 거리 = 위도 차
+      assertThat(dc.calcDist(w.lat, w.lon, a.lat, w.lon)).isGreaterThan(1);
+      double sum =
+          dc.calcDist(a.lat, a.lon, w.lat, w.lon) + dc.calcDist(w.lat, w.lon, b.lat, b.lon);
+      assertThat(sum).isCloseTo(3000 / 1.25, withinPercentage(2));
+    }
+  }
 }
