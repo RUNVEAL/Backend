@@ -95,4 +95,26 @@ class RateLimitTest {
         .andExpect(header().exists("Retry-After"));
     routesFrom("198.51.100.9").andExpect(status().isOk()); // 다른 IP 영향 없음 = 실제 IP를 읽는다
   }
+
+  @Test
+  void cloudRunFrontEndIsTrustedAndSpoofedHopIsIgnored() throws Exception {
+    for (int i = 0; i < 10; i++) {
+      fromCloudRun("10.9.9." + i + ", 203.0.113.31").andExpect(status().isOk());
+    }
+    fromCloudRun("10.9.9.99, 203.0.113.31").andExpect(status().isTooManyRequests());
+    fromCloudRun("203.0.113.32").andExpect(status().isOk());
+  }
+
+  private ResultActions fromCloudRun(String xff) throws Exception {
+    return mvc.perform(
+        post("/api/v1/routes")
+            .with(
+                r -> {
+                  r.setRemoteAddr("169.254.169.126");
+                  return r;
+                })
+            .header("X-Forwarded-For", xff)
+            .contentType(APPLICATION_JSON)
+            .content(LOOP_3K));
+  }
 }

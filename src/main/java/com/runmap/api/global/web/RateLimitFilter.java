@@ -24,7 +24,7 @@ import org.springframework.web.util.UrlPathHelper;
 /**
  * IP당 분당 한도 (API 명세 §2.9). IP는 메모리 카운터에만 있고 로그에 남기지 않는다.
  *
- * <p>ponytail: 1분 고정 창 + 메모리. 서버를 2대 이상으로 늘리면 공유 저장소로 옮긴다.
+ * <p>ponytail: 1분 고정 창 + 메모리. 서버마다 따로 세므로 Cloud Run 3대면 실제 한도는 최대 3배. 정확해야 하면 공유 저장소로 옮긴다.
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 20)
@@ -53,8 +53,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
   }
 
   /**
-   * 내부 프록시(Caddy, 같은 Docker 네트워크)에서 온 요청만 X-Forwarded-For 의 마지막 값(프록시가 붙인 실제 IP)을 믿는다. Forwarded ·
-   * X-Forwarded-Prefix 는 보지 않는다.
+   * 내부 프록시(같은 Docker 네트워크의 Caddy, 링크 로컬 주소로 들어오는 Cloud Run 앞단)에서 온 요청만 X-Forwarded-For 의 마지막 값(프록시가
+   * 붙인 실제 IP)을 믿는다. Forwarded · X-Forwarded-Prefix 는 보지 않는다.
    */
   static String clientIp(HttpServletRequest request) {
     String remote = request.getRemoteAddr();
@@ -69,7 +69,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
   private static boolean isInternal(String ip) {
     try {
       InetAddress a = InetAddress.getByName(ip); // remoteAddr 는 IP 리터럴이라 DNS 조회 없음
-      return a.isLoopbackAddress() || a.isSiteLocalAddress();
+      return a.isLoopbackAddress() || a.isSiteLocalAddress() || a.isLinkLocalAddress();
     } catch (UnknownHostException e) {
       return false;
     }
