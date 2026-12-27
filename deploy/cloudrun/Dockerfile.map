@@ -1,0 +1,6 @@
+# 지도 이미지. 지도 버전이 바뀔 때만 다시 만든다 (배포마다 1GB 를 새로 올리지 않게 앱과 나눈다).
+# 빌드 폴더: 지도 번들을 푼 폴더 (graph/ srtm/ admin/)
+FROM scratch
+COPY graph /maps/graph
+COPY srtm /maps/srtm
+COPY admin /maps/admin
