@@ -7,7 +7,9 @@ import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -61,6 +63,15 @@ class RouteDetailTest {
             m ->
                 assertThat(m.get("endM").asInt() - m.get("startM").asInt())
                     .isGreaterThanOrEqualTo(200));
+  }
+
+  @Test
+  void areaMilestonesCarryAreaNames() throws Exception {
+    Set<String> areaNames = new HashSet<>();
+    for (JsonNode m : firstRoute(with(LOOP_3K, "\"filters\":[\"PARK\"]")).get("milestones")) {
+      areaNames.add(m.get("kind").asString() + " " + m.get("name").asString());
+    }
+    assertThat(areaNames).contains("PARK 경의선숲길공원");
   }
 
   @Test
