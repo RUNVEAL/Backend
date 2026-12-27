@@ -2,10 +2,13 @@ package com.runmap.api.map.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.graphhopper.GraphHopper;
 import com.graphhopper.routing.ev.IntEncodedValue;
 import com.graphhopper.routing.util.AllEdgesIterator;
+import com.graphhopper.routing.util.EncodingManager;
 import com.runmap.api.map.config.MapProperties;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -119,5 +122,17 @@ class AreaNamesTest {
 
     assertThat(namesOnRoads(gh)).containsExactly("-");
     gh.close();
+  }
+
+  @Test
+  void mapWithoutAreaNameValueFailsWithReason() throws IOException {
+    Files.writeString(graphDir.resolve(AreaNames.FILE), "홍제천\n");
+    GraphHopper old = mock(GraphHopper.class);
+    when(old.getGraphHopperLocation()).thenReturn(graphDir.toString());
+    when(old.getEncodingManager()).thenReturn(EncodingManager.start().build());
+
+    assertThatThrownBy(() -> new AreaNames(old))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining(AreaEncodedValues.AREA_NAME);
   }
 }

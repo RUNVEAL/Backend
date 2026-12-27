@@ -50,6 +50,9 @@ ensure_venv() {
 }
 venv_py() { ensure_venv; "$VENV/bin/python3" -I "$@"; }
 
+# OUT_DIR 는 지우고 새로 만든다. 지도 산출물이 아닌 폴더(원본 보관함 등)면 멈춘다
+[ -z "$(ls -A "$OUT_DIR" 2>/dev/null)" ] || [ -f "$OUT_DIR/segments.bin" ] || { echo "OUT_DIR 에 지도가 아닌 파일이 있음: $OUT_DIR (비우거나 다른 폴더로)"; exit 1; }
+
 # 0) 원본 확인. 다르면 멈추기만 하고 파일은 건드리지 않는다
 MD5=$(openssl md5 -r "$SRC" | cut -d' ' -f1)
 [ -z "${EXPECTED_MD5:-}" ] || [ "$MD5" = "$EXPECTED_MD5" ] || { echo "원본 MD5 다름: $MD5 (기대 $EXPECTED_MD5)"; exit 1; }
@@ -109,4 +112,3 @@ EOF
 
 echo ""
 echo "완료 → $OUT_DIR"
-ls -1 "$OUT_DIR"/manifest.json "$OUT_DIR"/index.json "$OUT_DIR"/index.geojson "$OUT_DIR"/segments-*.geojson 2>/dev/null | head
