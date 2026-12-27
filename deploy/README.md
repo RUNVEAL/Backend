@@ -15,17 +15,17 @@ Azure 학생 구독이 정지돼 서버를 구글 Cloud Run(서울)으로 옮겼
 P=<구글 프로젝트> R=asia-northeast3-docker.pkg.dev/$P/app V=2026-12-01 TAG=$(git rev-parse --short HEAD)
 gcloud auth print-access-token | docker login -u oauth2accesstoken --password-stdin https://asia-northeast3-docker.pkg.dev
 
-# 코드 배포
+# 수동 배포 (보통은 필요 없다). 새 서버를 먼저 점검하고, 통과해야 요청을 넘긴다
 ./gradlew build
 docker build --platform linux/amd64 -f deploy/cloudrun/Dockerfile --build-arg MAP_IMAGE=$R/map:$V --build-arg MAP_VERSION=$V -t $R/api:$TAG build/libs
 docker push $R/api:$TAG
-gcloud run deploy api --project $P --region asia-northeast3 --image $R/api:$TAG   # 나머지 설정은 이전 값을 그대로 쓴다
+GCP_PROJECT=$P deploy/cloudrun/release.sh $R/api:$TAG
 
 # 되돌리기
 gcloud run revisions list --service api --project $P --region asia-northeast3
 gcloud run services update-traffic api --project $P --region asia-northeast3 --to-revisions <이전 리비전>=100
 
-# 지도 교체: 번들을 푼 폴더에서. 앱용 파일을 먼저 올리고, 새 MAP_VERSION 으로 코드 배포를 한다
+# 지도 교체: 번들을 푼 폴더에서. 앱용 파일과 지도 이미지를 올린 뒤 deploy.yml 의 MAP_VERSION 을 바꾼다
 gcloud storage cp --gzip-local-all --cache-control "public, max-age=31536000, immutable" public/* gs://$P-maps/maps/$V/
 docker build --platform linux/amd64 -f deploy/cloudrun/Dockerfile.map -t $R/map:$V . && docker push $R/map:$V
 ```
@@ -34,7 +34,9 @@ docker build --platform linux/amd64 -f deploy/cloudrun/Dockerfile.map -t $R/map:
 - **요청 로그를 끈다.** Cloud Run 은 기본으로 IP 와 좌표가 든 URL 을 남긴다. 프로젝트를 새로 만들면 반드시 다시 설정한다.
   `gcloud logging sinks update _Default --project $P --add-exclusion='name=no-request-log,filter=log_id("run.googleapis.com/requests")'`
 - 요청 한도는 서버마다 따로 센다. 3대가 켜지면 실제 한도는 최대 3배다.
-- 자동 배포는 아직 없다. `deploy.yml` 은 정지된 Azure 로 가므로 실패한다.
+- **자동 배포:** `main` 에 머지하면 `deploy.yml` 이 테스트 → 이미지 → `release.sh` 를 돌린다. 점검에 실패하면 이전 서버가 그대로 요청을 받는다.
+- 인증은 Workload Identity Federation (비밀키 없음). 이 저장소(ID)의 `main` 토큰만 받고, 권한은 서비스 `api` 배포와 이미지 저장소 `app` 쓰기뿐이다.
+- 앱 이미지는 최근 5개를 남기고, 14일이 지난 나머지는 자동으로 지운다. 그보다 오래된 버전으로는 되돌릴 수 없다.
 
 ---
 

@@ -15,5 +15,5 @@
 
 ## 운영 서버 (클라우드 Claude 포함)
 
-- VM 켜기·끄기·상태: `gh workflow run vm-power.yml -R RUNVEAL/Backend -f action=start|stop|status` (Azure 키 불필요, `GH_TOKEN` 만 있으면 됨)
-- 배포는 `main` 머지 시 자동 (`.github/workflows/deploy.yml`). 자세한 건 [deploy/README.md](deploy/README.md)
+- Azure VM 은 구독 정지로 쓰지 않는다 (`vm-power.yml` 도 동작하지 않음)
+- 배포는 `main` 머지 시 Cloud Run 으로 자동 (`.github/workflows/deploy.yml`). 자세한 건 [deploy/README.md](deploy/README.md)
