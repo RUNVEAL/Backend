@@ -92,8 +92,15 @@ com.runmap.api
 - `hotfix/*`는 `main`에서 분기 → `main`·`develop` 양쪽 반영
 - `main`·`develop` 직접 push 금지 (PR + 리뷰)
 
+## 버전과 릴리즈
+- 버전은 `build.gradle`의 `version` 한 곳. 앱 버전·지도 버전(`mapVersion`)과는 따로 간다
+- `x.y.Z` 버그 수정·성능 개선 / `x.Y.0` 기능 추가, 기존 앱 그대로 동작 / `X.0.0` 앱을 같이 고쳐야 하는 변경
+- 버전 하나 = 마일스톤 하나. 이슈를 먼저 만들고 `feature/<이슈>-<요약>`·`fix/<이슈>-<요약>` 브랜치에서 작업, PR 본문에 `Closes #<이슈>`. 오타 같은 작은 수정은 이슈 없이 PR만
+- 열린 이슈가 있으면 릴리즈하지 않는다. 태그는 배포가 성공한 뒤 `main`에 단다
+- 절차: `release` 스킬 (`.agents/skills/release/SKILL.md`), 변경 기록: [CHANGELOG.md](CHANGELOG.md)
+
 ## 배포
-- 운영 서버(Azure 서울 VM + Docker Compose)·지도 교체·롤백은 **[deploy/README.md](deploy/README.md)**. 위치 API 프라이버시 규칙(접속 로그 없음·힙 덤프 금지)도 거기 있다
+- `main`에 머지하면 Cloud Run으로 자동 배포된다. 지도 교체·롤백은 **[deploy/README.md](deploy/README.md)**. 위치 API 프라이버시 규칙(접속 로그 없음·힙 덤프 금지)도 거기 있다
 
 ## 비밀값
 - OAuth 키·JWT 시크릿·DB 비밀번호 등은 **커밋 금지.** `application-local.yml` 또는 환경변수로 주입
