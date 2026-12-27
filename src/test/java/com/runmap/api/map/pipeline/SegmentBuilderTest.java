@@ -149,4 +149,23 @@ class SegmentBuilderTest {
     }
     assertThat(excluded).isPositive().isLessThan(ids.length / 2);
   }
+
+  @Test
+  void keepsOneWayWalkableEdge() {
+    long[] before = SegmentBuilder.build(gh);
+    BooleanEncodedValue foot = gh.getEncodingManager().getBooleanEncodedValue("foot_access");
+    AllEdgesIterator edge = gh.getBaseGraph().getAllEdges();
+    while (edge.next()) {
+      if (before[edge.getEdge()] >= 0 && edge.get(foot) && edge.getReverse(foot)) {
+        break;
+      }
+    }
+
+    edge.setReverse(foot, false);
+    try {
+      assertThat(SegmentBuilder.build(gh)).isEqualTo(before);
+    } finally {
+      edge.setReverse(foot, true); // 그래프는 다른 테스트와 함께 쓴다
+    }
+  }
 }
