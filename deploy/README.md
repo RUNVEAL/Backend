@@ -1,5 +1,47 @@
 # 배포 운영 가이드
 
+## Cloud Run (2026-12-27 부터)
+
+Azure 학생 구독이 정지돼 서버를 구글 Cloud Run(서울)으로 옮겼다. 아래 "Azure" 내용은 예전 구조다.
+
+```
+앱 ─▶ Cloud Run `api` (0~3대, CPU 2 · 메모리 2GB, 요청이 오면 켜짐)
+       /maps/<버전>/<파일> 은 302 로 Cloud Storage 에 넘긴다 (앱은 주소 하나만 안다)
+```
+
+지도 이미지(`Dockerfile.map`)와 앱 이미지(`Dockerfile`)를 나눈다. 배포할 때는 앱 이미지만 다시 만든다.
+
+```bash
+P=<구글 프로젝트> R=asia-northeast3-docker.pkg.dev/$P/app V=2026-12-01 TAG=$(git rev-parse --short HEAD)
+gcloud auth print-access-token | docker login -u oauth2accesstoken --password-stdin https://asia-northeast3-docker.pkg.dev
+
+# 수동 배포 (보통은 필요 없다). 새 서버를 먼저 점검하고, 통과해야 요청을 넘긴다
+./gradlew build
+docker build --platform linux/amd64 -f deploy/cloudrun/Dockerfile --build-arg MAP_IMAGE=$R/map:$V --build-arg MAP_VERSION=$V -t $R/api:$TAG build/libs
+docker push $R/api:$TAG
+GCP_PROJECT=$P deploy/cloudrun/release.sh $R/api:$TAG
+
+# 되돌리기
+gcloud run revisions list --service api --project $P --region asia-northeast3
+gcloud run services update-traffic api --project $P --region asia-northeast3 --to-revisions <이전 리비전>=100
+
+# 지도 교체: 번들을 푼 폴더에서. 앱용 파일과 지도 이미지를 올린 뒤 deploy.yml 의 MAP_VERSION 을 바꾼다
+gcloud storage cp --gzip-local-all --cache-control "public, max-age=31536000, immutable" public/* gs://$P-maps/maps/$V/
+docker build --platform linux/amd64 -f deploy/cloudrun/Dockerfile.map -t $R/map:$V . && docker push $R/map:$V
+```
+
+- 환경변수: `RUNVEAL_MAP_PUBLIC_BASE_URL=https://storage.googleapis.com/$P-maps`. 나머지는 이미지에 들어 있다.
+- **요청 로그를 끈다.** Cloud Run 은 기본으로 IP 와 좌표가 든 URL 을 남긴다. 프로젝트를 새로 만들면 반드시 다시 설정한다.
+  `gcloud logging sinks update _Default --project $P --add-exclusion='name=no-request-log,filter=log_id("run.googleapis.com/requests")'`
+- 요청 한도는 서버마다 따로 센다. 3대가 켜지면 실제 한도는 최대 3배다.
+- **자동 배포:** `main` 에 머지하면 `deploy.yml` 이 테스트 → 이미지 → `release.sh` 를 돌린다. 점검에 실패하면 이전 서버가 그대로 요청을 받는다.
+- 인증은 Workload Identity Federation (비밀키 없음). 이 저장소(ID)의 `main` 토큰만 받고, 권한은 서비스 `api` 배포와 이미지 저장소 `app` 쓰기뿐이다.
+- 앱 이미지는 최근 5개를 남기고, 14일이 지난 나머지는 자동으로 지운다. 그보다 오래된 버전으로는 되돌릴 수 없다.
+
+---
+
+# Azure (예전 구조)
+
 서버 1대(Azure 서울, `Standard_B2s_v2` 2 vCPU · 8GB) + Docker Compose: `caddy`(HTTPS · `/maps/*` 정적 서빙) · `api`(jar) · `postgres`(회원 DB).
 
 **문지기 구조 (전환 후, `deploy/gate/`)**: 공인 IP·DNS 이름은 항상 켜진 작은 VM `runveal-gate`(B1s, 학생 무료)가 받는다.
@@ -21,7 +63,7 @@ jar 와 지도는 이미지에 굽지 않는다. VM `/srv/runveal` 에서 링크
 /srv/runveal/
 ├─ compose.yml · Caddyfile · .env (600, 비밀번호)
 ├─ releases/app-<sha>.jar      app.jar → releases/app-<sha>.jar
-├─ maps/<ver>/{graph,areas,admin,srtm,public}   maps/current → <ver>
+├─ maps/<ver>/{graph,admin,srtm,public}   maps/current → <ver>
 └─ public-maps/<ver>/          → https://<host>/maps/<ver>/manifest.json
 ```
 
@@ -82,8 +124,8 @@ bash deploy/release.sh --rollback <sha>   # 이미 올린 jar 로 (releases/ 에
 ## 지도 교체
 
 ```bash
-# 1) 번들 만들기 (graphDir = generateSegments 산출: 그래프 + segments.bin + manifest·index·segments-*.geojson)
-bash deploy/pack-map.sh <graphDir> <areasDir> <adminDir> <srtmDir> <YYYY-MM-DD>
+# 1) 번들 만들기 (graphDir = scripts/build_map.sh 산출 폴더)
+bash deploy/pack-map.sh <graphDir> <adminDir> <srtmDir> <YYYY-MM-DD>
 # 2) 올리기 (앱용 파일 먼저 공개) → 전환
 bash deploy/push-map.sh build/maps/runveal-map-<ver>.tar.gz --activate
 # 롤백: 이전 버전으로 전환
@@ -91,8 +133,10 @@ bash deploy/push-map.sh --activate-existing <이전 ver>
 ```
 
 - 같은 버전은 덮어쓰지 않는다 (수정 = 새 버전)
-- `areas/` 가 없으면 서버가 뜨지 않는다 (경로 정보 이름). `admin/` 이 없으면 `/match` 의 `sigunguCodes` 가 빈 배열 · `/routes` 경유지가 전부 422 `WAYPOINT_OUT_OF_SERVICE_AREA`
-- 우선님 번들(`server-bundle.zip` + `cdn-pack.zip`)은 두 zip 을 한 폴더에 풀면 `graphDir` 이다
+- **공원·하천 이름이 그래프에 들어간 뒤(2026-12)로는 새 서버가 옛 지도로 뜨지 않는다** (`area-names.txt` 없음). 그래서 순서가 있다
+  - 배포: 새 지도 `--activate` 먼저(옛 서버는 이름만 빠진 채 동작) → 새 서버. 새 지도를 켜기 전에 `main` 에 합치면 자동 배포가 실패하고 롤백된다
+  - 되돌리기: 옛 커밋에서 `release.sh --rollback` 먼저 → 옛 지도 `--activate-existing`
+- `admin/` 이 없으면 `/match` 의 `sigunguCodes` 가 빈 배열 · `/routes` 경유지가 전부 422 `WAYPOINT_OUT_OF_SERVICE_AREA`
 - 앱은 `/meta` 의 `mapVersions.current` 로 지도 버전을 안다 → 전환 전까지 새 버전 파일은 공개돼 있어도 아무도 안 받는다
 - ponytail: 서버는 지도 버전 1개만 지원. 전환하면 옛 버전 앱은 409 → 지도를 새로 받는다. 2개 동시 지원은 별도 작업
 
@@ -102,6 +146,8 @@ bash deploy/push-map.sh --activate-existing <이전 ver>
 source deploy/target.env; S="ssh -i $SSH_KEY $SSH_USER@$HOST"
 $S 'cd /srv/runveal && sudo docker compose ps'
 $S 'cd /srv/runveal && sudo docker compose logs api --tail 100'
+# 계산 자리: busy(503 수) · wait(대기) · run(계산). kind 는 routes · match · match_bulk
+$S 'curl -s "localhost:8080/actuator/metrics/runveal.compute.busy?tag=kind:routes"'
 # 로그에 좌표·IP 가 없는지 (0 이어야 함)
 $S 'cd /srv/runveal && sudo docker compose logs --no-color | grep -cE "37\.5552|126\.9236|remote_ip|client_ip"'
 ```

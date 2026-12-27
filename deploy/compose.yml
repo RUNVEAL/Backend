@@ -30,15 +30,16 @@ services:
     read_only: true
     tmpfs: [/tmp]
     mem_limit: 5g
+    # 지도는 힙이 아니라 OS 페이지 캐시에 둔다(MMAP_RO). 힙을 키우면 캐시 자리가 준다
     # 힙 덤프 금지 (좌표가 메모리에 있다). OOM 이면 죽고 restart 로 다시 뜬다
-    entrypoint: ["java", "-XX:MaxRAMPercentage=75", "-XX:+ExitOnOutOfMemoryError",
+    entrypoint: ["java", "-Xmx1536m", "-XX:+ExitOnOutOfMemoryError",
                  "-XX:-HeapDumpOnOutOfMemoryError", "-jar", "/app/app.jar"]
     environment:
       RUNVEAL_MAP_VERSION: "${MAP_VERSION}"
       RUNVEAL_MAP_OSM_FILE: /maps/NO_IMPORT_IN_PROD.osm.pbf # 그래프가 없으면 import 하지 말고 기동 실패
       RUNVEAL_MAP_GRAPH_LOCATION: /maps/graph
+      RUNVEAL_MAP_DATA_ACCESS: MMAP_RO # MMAP 은 쓰기 모드라 읽기 전용 지도에서 기동 실패
       RUNVEAL_MAP_SRTM_DIR: /maps/srtm
-      RUNVEAL_MAP_AREAS_DIR: /maps/areas
       RUNVEAL_MAP_ADMIN_DIR: /maps/admin
       RUNVEAL_RATE_LIMIT_ENABLED: "${RATE_LIMIT_ENABLED:-true}"
       DB_URL: jdbc:postgresql://postgres:5432/runveal

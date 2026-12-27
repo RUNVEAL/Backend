@@ -34,7 +34,12 @@ public class RouteAssembler {
   static final String EDGE_ID = "edge_id";
   static final String STREET_NAME = "street_name";
   static final List<String> PATH_DETAILS =
-      List.of(EDGE_ID, STREET_NAME, AreaEncodedValues.NEAR_PARK, AreaEncodedValues.NEAR_RIVER);
+      List.of(
+          EDGE_ID,
+          STREET_NAME,
+          AreaEncodedValues.NEAR_PARK,
+          AreaEncodedValues.NEAR_RIVER,
+          AreaEncodedValues.AREA_NAME);
   static final int ELEVATION_STEP_M = 100; // D10
 
   // 이름 없는 골목의 "근처 도로"로 쓸 수 있는 최대 거리. 이보다 멀면 근처라 부르기 어려워 이름 없이 둔다
@@ -115,26 +120,25 @@ public class RouteAssembler {
     Object[] street = spread(details.get(STREET_NAME), n);
     Object[] park = spread(details.get(AreaEncodedValues.NEAR_PARK), n);
     Object[] river = spread(details.get(AreaEncodedValues.NEAR_RIVER), n);
+    Object[] area = spread(details.get(AreaEncodedValues.AREA_NAME), n);
     List<Piece> pieces = new ArrayList<>();
     double cum = 0;
     double parkM = 0;
     double riverM = 0;
     for (int i = 0; i < n; i++) {
       double len = DIST.calcDist(pl.getLat(i), pl.getLon(i), pl.getLat(i + 1), pl.getLon(i + 1));
-      double midLat = (pl.getLat(i) + pl.getLat(i + 1)) / 2;
-      double midLng = (pl.getLon(i) + pl.getLon(i + 1)) / 2;
       MilestoneKind kind = null;
       String name = null;
       if (Boolean.TRUE.equals(park[i])) {
         parkM += len;
         kind = MilestoneKind.PARK;
-        name = areaNames.nameAt(midLat, midLng, "park").orElse(null);
+        name = areaName(area[i]);
       }
       if (Boolean.TRUE.equals(river[i])) {
         riverM += len;
         if (kind == null) {
           kind = MilestoneKind.RIVER;
-          name = areaNames.nameAt(midLat, midLng, "river").orElse(null);
+          name = areaName(area[i]);
         }
       }
       String road = street[i] instanceof String s && !s.isBlank() ? s : null;
@@ -196,6 +200,10 @@ public class RouteAssembler {
       cum += len;
     }
     return new double[] {pl.getLat(pl.size() - 1), pl.getLon(pl.size() - 1)};
+  }
+
+  private String areaName(Object id) {
+    return id instanceof Number n ? areaNames.nameOf(n.intValue()) : null;
   }
 
   private boolean isNew(Object edge, Set<Long> explored) {

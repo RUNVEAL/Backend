@@ -1,65 +1,51 @@
 package com.runmap.api.map.domain;
 
 import com.graphhopper.GraphHopper;
-import com.graphhopper.routing.util.AreaIndex;
-import com.graphhopper.routing.util.CustomArea;
-import com.runmap.api.map.config.MapProperties;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Collection;
 import java.util.List;
-import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Executor;
-import java.util.function.Supplier;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
- * 좌표 → 공원·하천 이름 (경로 정보 milestones 용). 그래프와 같은 GeoJSON 을 읽는다.
- *
- * <p>GeoJSON(운영 약 466MB) 파싱이 기동 시간의 절반(약 16초)이라 백그라운드에서 읽는다. 기동(readiness)은 이걸 기다리지 않고, 다 읽기 전에는
- * {@link #nameAt}이 빈 값을 준다 — 서버가 막 켜진 몇 초 동안의 코스는 milestones 에 이름이 빠질 수 있다.
+ * 공원·하천 이름 번호 → 이름 (경로 정보 milestones 용). 번호는 지도를 만들 때 도로마다 구워 두었고({@link
+ * AreaEncodedValues#AREA_NAME}), 여기서는 그래프 옆의 이름 표만 읽는다. 줄 번호(1부터)가 이름 번호다.
  */
 @Component
 public class AreaNames {
 
-  private static final Logger LOG = LoggerFactory.getLogger(AreaNames.class);
+  static final String FILE = "area-names.txt";
 
-  private volatile AreaIndex<CustomArea> index;
+  private final List<String> names;
 
-  @Autowired
-  public AreaNames(MapProperties props) {
-    this(
-        () ->
-            GraphHopper.resolveCustomAreas(props.areasDir()).getFeatures().stream()
-                .map(CustomArea::fromJsonFeature)
-                .toList(),
-        r -> Thread.ofPlatform().name("area-names").daemon().start(r));
-  }
-
-  AreaNames(Supplier<List<CustomArea>> loader, Executor executor) {
-    CompletableFuture.runAsync(() -> index = new AreaIndex<>(loader.get()), executor)
-        .exceptionally(
-            e -> {
-              // 입력값(좌표)이 없는 경로지만 규칙대로 예외는 클래스 이름만 남긴다
-              LOG.warn("area names not loaded: {}", e.getCause().getClass().getSimpleName());
-              return null;
-            });
-  }
-
-  /**
-   * @param kind "park" 또는 "river"
-   */
-  public Optional<String> nameAt(double lat, double lng, String kind) {
-    AreaIndex<CustomArea> loaded = index;
-    if (loaded == null) {
-      return Optional.empty();
+  /** GraphHopper 를 받아 import·bake 가 끝난 뒤에 읽는다. */
+  public AreaNames(GraphHopper gh) {
+    Path file = Path.of(gh.getGraphHopperLocation(), FILE);
+    if (!gh.getEncodingManager().hasEncodedValue(AreaEncodedValues.AREA_NAME)
+        || !Files.exists(file)) {
+      // 그대로 뜨면 모든 추천이 조용히 "코스 없음"이 된다
+      throw new IllegalStateException(
+          "map has no " + FILE + " or area_name — 옛 지도다. 새 지도로 바꾸거나, 로컬이면 그래프 폴더를 지우고 다시 띄운다");
     }
-    return loaded.query(lat, lng).stream()
-        .filter(a -> kind.equals(a.getProperties().get("kind")))
-        .map(a -> a.getProperties().get("name"))
-        .filter(String.class::isInstance)
-        .map(String.class::cast)
-        .findFirst();
+    try {
+      this.names = Files.readAllLines(file);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  static void write(Path graphDir, Collection<String> names) {
+    try {
+      Files.write(graphDir.resolve(FILE), names);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  /** 이름이 없으면(0) null. */
+  public String nameOf(int id) {
+    return id >= 1 && id <= names.size() ? names.get(id - 1) : null;
   }
 }

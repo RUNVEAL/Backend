@@ -5,13 +5,19 @@ import com.graphhopper.matching.EdgeMatch;
 import com.graphhopper.matching.MapMatching;
 import com.graphhopper.matching.MatchResult;
 import com.graphhopper.matching.Observation;
+import com.graphhopper.routing.Path;
+import com.graphhopper.routing.querygraph.QueryGraph;
+import com.graphhopper.routing.util.EdgeFilter;
+import com.graphhopper.routing.weighting.Weighting;
 import com.graphhopper.storage.BaseGraph;
 import com.graphhopper.storage.NodeAccess;
+import com.graphhopper.storage.index.LocationIndexTree;
 import com.graphhopper.util.PMap;
 import com.graphhopper.util.PointList;
 import com.graphhopper.util.shapes.GHPoint;
 import com.runmap.api.global.error.BusinessException;
 import com.runmap.api.global.error.ErrorCode;
+import com.runmap.api.global.web.Deadline;
 import com.runmap.api.map.domain.AdminAreas;
 import com.runmap.api.map.domain.MapGraphFactory;
 import com.runmap.api.map.domain.SegmentIds;
@@ -55,9 +61,16 @@ public class MatchService {
     this.adminAreas = adminAreas;
   }
 
-  public MatchResponse match(String mapVersion, List<double[]> points) {
+  /** 시간이 다 되면 SERVER_BUSY (API 명세 §2.5). 앱이 나중에 다시 보낸다. */
+  public MatchResponse match(String mapVersion, List<double[]> points, Deadline deadline) {
     MapMatching mapMatching =
-        MapMatching.fromGraphHopper(gh, new PMap().putObject("profile", MapGraphFactory.PROFILE));
+        new MapMatching(
+            gh.getBaseGraph(),
+            (LocationIndexTree) gh.getLocationIndex(),
+            new DeadlineRouter(
+                MapMatching.routerFromGraphHopper(
+                    gh, new PMap().putObject("profile", MapGraphFactory.PROFILE)),
+                deadline));
 
     List<List<double[]>> runs = inAreaRuns(points, mapMatching);
     if (runs.isEmpty()) {
@@ -73,6 +86,8 @@ public class MatchService {
       MatchResult result;
       try {
         result = matchRun(mapMatching, toObservations(run));
+      } catch (BusinessException e) {
+        throw e; // 시간 초과(SERVER_BUSY)는 매칭 실패가 아니다
       } catch (RuntimeException e) {
         // 좌표 무로그: GraphHopper 예외 메시지엔 좌표가 들어가므로 원본을 넘기지 않는다
         throw new BusinessException(ErrorCode.MATCH_FAILED);
@@ -132,6 +147,33 @@ public class MatchService {
       total += 6_371_000 * 2 * Math.asin(Math.sqrt(s));
     }
     return total;
+  }
+
+  /** 맵매칭 엔진엔 시간 제한이 없어, 점 사이 길찾기를 부를 때마다 마감을 본다. */
+  private record DeadlineRouter(MapMatching.Router router, Deadline deadline)
+      implements MapMatching.Router {
+
+    @Override
+    public EdgeFilter getSnapFilter() {
+      return router.getSnapFilter();
+    }
+
+    @Override
+    public List<Path> calcPaths(
+        QueryGraph queryGraph, int from, int fromOutEdge, int[] to, int[] toInEdges) {
+      deadline.check();
+      return router.calcPaths(queryGraph, from, fromOutEdge, to, toInEdges);
+    }
+
+    @Override
+    public Weighting getWeighting() {
+      return router.getWeighting();
+    }
+
+    @Override
+    public long getVisitedNodes() {
+      return router.getVisitedNodes();
+    }
   }
 
   /** 엔진 호출을 분리 — 테스트에서 실패를 주입할 수 있게 한다. */

@@ -1,6 +1,5 @@
-# CD: main 에 머지되면 테스트 → 운영 배포 → smoke. 실패하면 release.sh 가 직전 jar 로 되돌린다.
-# Azure 는 OIDC(키 없음, Managed Identity runveal-gha: VM·NSG 권한만). 비밀은 배포 전용 SSH 키 하나.
-# 설정: deploy/cicd-setup.sh · 운영 가이드: deploy/README.md
+# CD: main 에 머지되면 테스트 → 이미지 → 새 서버 점검 → 요청 넘기기. 점검에 실패하면 이전 서버가 그대로 받는다.
+# Google Cloud 인증은 OIDC (키 없음). 이 저장소의 main 토큰만 받는다. 운영 가이드: deploy/README.md
 name: Deploy
 
 on:
@@ -8,14 +7,19 @@ on:
     branches: [main]
   workflow_dispatch: # 다시 배포: gh workflow run deploy.yml -R RUNVEAL/Backend --ref main
 
-# 기본은 읽기만. Azure 토큰(id-token)은 deploy job 에만 준다 (빌드 중 실행되는 의존성·테스트 코드가 토큰을 못 받게)
+# 기본은 읽기만. 배포 토큰(id-token)은 deploy job 에만 준다 (빌드 중 실행되는 의존성·테스트 코드가 토큰을 못 받게)
 permissions:
   contents: read
 
-# 배포·전원 제어는 한 번에 하나씩. 진행 중인 배포는 취소하지 않는다
+# 배포는 한 번에 하나씩. 진행 중인 배포는 취소하지 않는다
 concurrency:
   group: production
   cancel-in-progress: false
+
+env:
+  GCP_PROJECT: runveal-trial-d8792c
+  REGISTRY: asia-northeast3-docker.pkg.dev
+  MAP_VERSION: '2026-12-01' # 지도 교체: 지도 이미지와 앱용 파일을 먼저 올리고 이 값을 바꾼다
 
 jobs:
   build:
@@ -38,57 +42,43 @@ jobs:
 
   deploy:
     needs: build
-    if: github.ref == 'refs/heads/main' # 실수 방지. 보안 경계는 Azure 쪽 (배포 아이덴티티는 main 토큰만 받는다)
+    if: github.ref == 'refs/heads/main' # 실수 방지. 보안 경계는 Google 쪽 조건 (main 토큰만 받는다)
     runs-on: ubuntu-latest
-    timeout-minutes: 30 # 최악: VM 켜기 + 배포 실패 + 롤백까지 끝나야 한다
+    timeout-minutes: 20
     permissions:
       contents: read
-      id-token: write # Azure OIDC
-    env:
-      RG: runveal-rg
-      VM: runveal-api
+      id-token: write # Google Cloud OIDC
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: app-jar
-      - uses: azure/login@v2
+          path: build/libs
+      - uses: docker/setup-buildx-action@v3
+      - id: auth
+        uses: google-github-actions/auth@v3 # 토큰은 10분짜리
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - name: 문지기에 활동 남기기 (VM 켜기 전에 — 켜진 직후 데몬이 쉬는 중으로 보고 끄지 않게)
-        env:
-          VM_HOST: ${{ vars.VM_HOST }}
-        run: curl -s -o /dev/null --max-time 10 "https://$VM_HOST/api/v1/meta" || true
-      - name: VM 켜기 (꺼져 있으면)
-        run: |
-          state=$(az vm get-instance-view -g "$RG" -n "$VM" \
-            --query "instanceView.statuses[?starts_with(code,'PowerState/')].code | [0]" -o tsv)
-          echo "power: $state"
-          [ "$state" = PowerState/running ] || az vm start -g "$RG" -n "$VM"
-      - name: SSH 준비 (배포 키 · 고정 호스트 키 · 이 러너 IP 만 22 허용)
-        env:
-          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
-          VM_KNOWN_HOSTS: ${{ vars.VM_KNOWN_HOSTS }}
-          VM_HOST: ${{ vars.VM_HOST }}
-          VM_API_IP: ${{ vars.VM_API_IP }} # 문지기 전환 후에만 설정 (api 사설 IP). 비어 있으면 api 에 직접 SSH
-        run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
-          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          printf 'RG=%s\nVM=%s\nHOST=%s\nAPI_IP=%s\nSSH_USER=runveal\nSSH_KEY=%s\n' "$RG" "$VM" "$VM_HOST" "$VM_API_IP" ~/.ssh/deploy > deploy/target.env
-          bash deploy/gha-ssh.sh open
-      - name: 배포 (실패하면 직전 jar 로 자동 롤백)
-        run: RELEASE_SHA="${GITHUB_SHA::7}" bash deploy/release.sh --jar app.jar
-      - name: SSH 닫기
-        if: always()
-        run: if [ -f deploy/target.env ]; then bash deploy/gha-ssh.sh close; fi # 실패하면 숨기지 않고 빨간불
-      - name: Summary
-        if: always()
-        env:
-          RESULT: ${{ job.status == 'success' && '✅ 배포 완료' || '❌ 배포 실패 (로그의 롤백 결과 확인)' }}
-          VM_HOST: ${{ vars.VM_HOST }}
-        run: |
-          echo "### $RESULT" >> "$GITHUB_STEP_SUMMARY"
-          echo "- app: \`${GITHUB_SHA::7}\` → https://$VM_HOST" >> "$GITHUB_STEP_SUMMARY"
+          project_id: ${{ env.GCP_PROJECT }}
+          workload_identity_provider: projects/798262116704/locations/global/workloadIdentityPools/github/providers/runveal-backend
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: oauth2accesstoken
+          password: ${{ steps.auth.outputs.auth_token }}
+      - name: 이미지 만들고 올리기
+        uses: docker/build-push-action@v6
+        with:
+          context: build/libs
+          file: deploy/cloudrun/Dockerfile
+          platforms: linux/amd64
+          provenance: false
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.GCP_PROJECT }}/app/api:${{ github.sha }}
+          build-args: |
+            MAP_IMAGE=${{ env.REGISTRY }}/${{ env.GCP_PROJECT }}/app/map:${{ env.MAP_VERSION }}
+            MAP_VERSION=${{ env.MAP_VERSION }}
+          # 지도(약 600MB)를 배포마다 서울에서 내려받지 않게 GitHub 캐시에 둔다
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: 새 서버 점검 후 요청 넘기기
+        run: bash deploy/cloudrun/release.sh "$REGISTRY/$GCP_PROJECT/app/api:$GITHUB_SHA"
